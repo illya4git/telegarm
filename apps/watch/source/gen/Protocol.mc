@@ -42,4 +42,10 @@ module Proto {
     const R_AUTH_CODE = "/a/code";
     const R_AUTH_PASSWORD = "/a/pwd";
     const R_AUTH_LOGOUT = "/a/logout";
+    const R_CHATS = "/c";
+    const R_HISTORY = "/m";
+
+    const FLAG_PINNED = 1;
+    const FLAG_MUTED = 2;
+    const FLAG_OUT = 1;
 }

@@ -66,7 +66,19 @@ export const Route = {
   AuthCode: '/a/code',
   AuthPassword: '/a/pwd',
   AuthLogout: '/a/logout',
+  Chats: '/c',
+  History: '/m',
 } as const;
+
+/** Bit flags in ChatRow[4] / MsgRow[4]. */
+export const Flag = {
+  Pinned: 1, // chat
+  Muted: 2, // chat
+  Out: 1, // message: sent by me
+} as const;
+
+/** Upper bound for one list response (JSON bytes) to keep the watch heap flat. */
+export const PAGE_BYTES = 3500;
 
 // ---------------------------------------------------------------- requests
 
@@ -76,7 +88,21 @@ export const PhoneReq = z.object({ p: z.string().regex(/^\+?[0-9]{6,15}$/) });
 export const CodeReq = z.object({ c: z.string().regex(/^[0-9]{3,8}$/) });
 export const PasswordReq = z.object({ pw: z.string().min(1).max(256) });
 
+/** Chat list page: `o` = index of the first chat (0 reloads from the top). */
+export const ChatsReq = z.object({
+  o: z.number().int().nonnegative().default(0),
+  n: z.number().int().min(1).max(20).default(10),
+});
+/** History page: newest first; `o` = return messages older than this id. */
+export const HistoryReq = z.object({
+  c: z.string().regex(/^-?\d{1,20}$/),
+  o: z.number().int().nonnegative().optional(),
+  n: z.number().int().min(1).max(30).default(15),
+});
+
 export type ResumeReq = z.infer<typeof ResumeReq>;
+export type ChatsReq = z.infer<typeof ChatsReq>;
+export type HistoryReq = z.infer<typeof HistoryReq>;
 export type QrReq = z.infer<typeof QrReq>;
 export type PhoneReq = z.infer<typeof PhoneReq>;
 export type CodeReq = z.infer<typeof CodeReq>;
@@ -108,6 +134,25 @@ export interface SessionRes {
   sid: string;
   st: State;
   me?: string;
+}
+
+/** [id (marked, as string), title, unread count, last message preview, Flag bits] */
+export type ChatRow = [id: string, title: string, unread: number, preview: string, flags: number];
+
+export interface ChatsRes {
+  c: ChatRow[];
+  /** Offset of the next page; absent when the list is complete. */
+  nx?: number;
+}
+
+/** [id, sender name ("" if outgoing), text, unix time, Flag bits] */
+export type MsgRow = [id: number, from: string, text: string, date: number, flags: number];
+
+export interface HistoryRes {
+  /** Oldest → newest. */
+  m: MsgRow[];
+  /** Pass as `o` to load older messages; absent at the start of the chat. */
+  nx?: number;
 }
 
 export interface ErrorRes {

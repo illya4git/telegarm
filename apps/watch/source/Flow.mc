@@ -13,7 +13,9 @@ class Flow {
         STEP_LOGIN,
         STEP_QR,
         STEP_ENTRY,
-        STEP_READY
+        STEP_READY,
+        STEP_CHATS,
+        STEP_CHAT
     }
 
     const QR_POLL_MS = 2000;
@@ -92,21 +94,198 @@ class Flow {
         _show(loginMenu(), new PickDelegate(method(:onLoginPick), false));
     }
 
+    // Signed in (after login or resume): straight to the chat list.
     function showReady() as Void {
-        _step = STEP_READY;
-        _show(new StatusView("Signed in", _me, "START: menu", false), new StatusDelegate(method(:readyMenu), null));
+        loadChats();
     }
 
     function readyMenu() as Void {
-        _show(Menus.make(_me, [["Log out", "End Telegram session", :logout]]), new PickDelegate(method(:onReadyPick), true));
+        _step = STEP_READY;
+        _show(Menus.make(_me.length() > 0 ? _me : "Account", [["Log out", "End Telegram session", :logout]]),
+            new PickDelegate(method(:onReadyPick), true));
     }
 
-    function onReadyPick(id as Symbol) as Void {
+    function onReadyPick(id as Object) as Void {
         if (id == :logout) {
             logout();
         } else {
-            showReady();
+            showChats();
         }
+    }
+
+    // Error screen for signed-in screens: START retries, BACK runs `back` (or exits).
+    private function _failContent(retry as Method, back as Method?) as Void {
+        _step = STEP_BUSY;
+        _show(new StatusView("Error " + _api.lastCode, _api.lastMessage, "START: retry", true), new StatusDelegate(retry, back));
+    }
+
+    // True if the response is usable; otherwise handles it (sign-out or error screen).
+    private function _contentOk(code as Number, data as Dictionary, retry as Method, back as Method?) as Boolean {
+        var e = _api.check(code, data);
+        if (e == Api.OK) {
+            return true;
+        }
+        if (e == Proto.ERR_TOKEN) {
+            _signedOut();
+        } else {
+            _failContent(retry, back);
+        }
+        return false;
+    }
+
+    // The stored token was revoked (e.g. session terminated from another device).
+    private function _signedOut() as Void {
+        Prefs.setToken(null);
+        _api.sid = null;
+        _me = "";
+        showLogin();
+    }
+
+    // --------------------------------------------------------------- chats
+
+    const CHATS_PAGE = 10;
+    const MAX_CHATS = 40;
+    const HISTORY_PAGE = 15;
+
+    private var _chats as Array<Array> = [] as Array<Array>;
+    private var _chatsNext as Number? = null;
+    private var _chatFocus as Number = 0;
+    private var _chatId as String = "";
+    private var _chatView as ChatView? = null;
+    private var _olderPending as Boolean = false;
+
+    // Reloads the first page (fresh unread counts), keeping the focused row.
+    function loadChats() as Void {
+        _step = STEP_BUSY;
+        _show(new StatusView("Telegarm", "Loading chats...", null, false), new StatusDelegate(null, null));
+        _api.post(Proto.R_CHATS, { "o" => 0, "n" => CHATS_PAGE }, method(:onChats));
+    }
+
+    function onChats(code as Number, data as Dictionary) as Void {
+        if (!_contentOk(code, data, method(:loadChats), null)) {
+            return;
+        }
+        _chats = data["c"] as Array<Array>;
+        _chatsNext = data.get("nx") as Number?;
+        showChats();
+    }
+
+    function moreChats() as Void {
+        var next = _chatsNext;
+        if (next == null) {
+            return;
+        }
+        _step = STEP_BUSY;
+        _show(new StatusView("Telegarm", "Loading chats...", null, false), new StatusDelegate(null, method(:showChats)));
+        _api.post(Proto.R_CHATS, { "o" => next, "n" => CHATS_PAGE }, method(:onMoreChats));
+    }
+
+    function onMoreChats(code as Number, data as Dictionary) as Void {
+        if (!_contentOk(code, data, method(:moreChats), method(:showChats))) {
+            return;
+        }
+        _chatFocus = _chats.size();
+        _chats.addAll(data["c"] as Array<Array>);
+        _chatsNext = data.get("nx") as Number?;
+        showChats();
+    }
+
+    function showChats() as Void {
+        _step = STEP_CHATS;
+        var menu = new WatchUi.Menu2({ :title => new MenuTitle("Chats") });
+        for (var i = 0; i < _chats.size(); i++) {
+            var row = _chats[i];
+            var unread = row[2] as Number;
+            var sub = row[3] as String;
+            if (unread > 0) {
+                sub = "(" + unread + ") " + sub;
+            }
+            menu.addItem(new WatchUi.MenuItem(row[1] as String, sub.length() > 0 ? sub : null, i, null));
+        }
+        if (_chatsNext != null && _chats.size() < MAX_CHATS) {
+            menu.addItem(new WatchUi.MenuItem("More chats", null, :more, null));
+        }
+        menu.addItem(new WatchUi.MenuItem("Account", _me.length() > 0 ? _me : null, :account, null));
+        if (_chatFocus < _chats.size()) {
+            menu.setFocus(_chatFocus);
+        }
+        _show(menu, new PickDelegate(method(:onChatPick), false));
+    }
+
+    function onChatPick(id as Object) as Void {
+        if (id == :more) {
+            moreChats();
+        } else if (id == :account) {
+            readyMenu();
+        } else if (id instanceof Number) {
+            openChat(id);
+        }
+    }
+
+    // ---------------------------------------------------------------- chat
+
+    function openChat(i as Number) as Void {
+        _chatFocus = i;
+        var row = _chats[i];
+        _chatId = row[0] as String;
+        var view = new ChatView(row[1] as String);
+        _chatView = view;
+        _step = STEP_CHAT;
+        _show(view, new ChatDelegate(view, method(:loadOlder), method(:loadNewest), method(:closeChat)));
+        loadNewest();
+    }
+
+    function loadNewest() as Void {
+        var view = _chatView;
+        if (view == null) {
+            return;
+        }
+        _olderPending = false;
+        view.setLoading(true);
+        _api.post(Proto.R_HISTORY, { "c" => _chatId, "n" => HISTORY_PAGE }, method(:onHistory));
+    }
+
+    function loadOlder() as Void {
+        var view = _chatView;
+        if (view == null) {
+            return;
+        }
+        var cursor = view.olderCursor();
+        if (cursor == null) {
+            return;
+        }
+        _olderPending = true;
+        view.setLoading(true);
+        _api.post(Proto.R_HISTORY, { "c" => _chatId, "o" => cursor, "n" => HISTORY_PAGE }, method(:onHistory));
+    }
+
+    function onHistory(code as Number, data as Dictionary) as Void {
+        var view = _chatView;
+        if (_step != STEP_CHAT || view == null) {
+            return;
+        }
+        var e = _api.check(code, data);
+        if (e == Proto.ERR_TOKEN) {
+            _signedOut();
+            return;
+        }
+        if (e != Api.OK) {
+            view.setError(_api.lastMessage);
+            return;
+        }
+        var rows = data["m"] as Array<Array>;
+        var next = data.get("nx") as Number?;
+        if (_olderPending) {
+            view.prependRows(rows, next);
+        } else {
+            view.setRows(rows, next);
+        }
+    }
+
+    function closeChat() as Void {
+        _chatView = null;
+        _api.cancel();
+        loadChats();
     }
 
     // -------------------------------------------------------------- resume
@@ -375,7 +554,7 @@ class Flow {
         } else {
             _step = STEP_BUSY;
             _show(new StatusView("Error " + _api.lastCode, _api.lastMessage, "START: retry", true),
-                new StatusDelegate(method(:logout), method(:showReady)));
+                new StatusDelegate(method(:logout), method(:showChats)));
         }
     }
 

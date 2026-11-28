@@ -4,11 +4,24 @@
  *
  *   pnpm proxy:cli [qr|phone|resume] [--url http://localhost:8080]
  *
+ * After signing in it browses chats/history with the same calls as the watch.
+ *
  * Reads CLIENT_KEY from .env. The sealed token
  * is printed, never written to disk; pass it back with `resume <token>`.
  */
 import { createInterface } from 'node:readline/promises';
-import { Err, Header, PROTOCOL_VERSION, Route, State, type AuthRes } from '@telegarm/protocol';
+import {
+  Err,
+  Flag,
+  Header,
+  PROTOCOL_VERSION,
+  Route,
+  State,
+  type AuthRes,
+  type ChatRow,
+  type ChatsRes,
+  type HistoryRes,
+} from '@telegarm/protocol';
 import { decodeRows } from '../src/qr.ts';
 
 const args = process.argv.slice(2);
@@ -62,6 +75,44 @@ async function finish(res: AuthRes): Promise<void> {
   }
   if (res.st !== State.Ready) throw new Error(`unexpected state ${res.st}`);
   console.log(`\nSigned in as ${res.me}. Sealed token (${res.t!.length} chars):\n${res.t}\n`);
+  await browse();
+}
+
+/** Chat list + history through the same calls (and page sizes) as the watch. */
+async function browse(): Promise<void> {
+  const chats: ChatRow[] = [];
+  let next: number | undefined = 0;
+  for (;;) {
+    if (next !== undefined && chats.length === 0) {
+      const page: ChatsRes = await post<ChatsRes>(Route.Chats, { o: next, n: 10 });
+      chats.push(...page.c);
+      next = page.nx;
+      console.log(`(${JSON.stringify(page).length} bytes)`);
+    }
+    chats.forEach(([, title, unread, preview], i) =>
+      console.log(`${String(i).padStart(2)}  ${title}${unread ? ` (${unread})` : ''}  — ${preview}`),
+    );
+    const pick = (await rl.question(`\nchat # to open${next !== undefined ? ', m = more' : ''}, empty = quit: `)).trim();
+    if (!pick) return;
+    if (pick === 'm' && next !== undefined) {
+      const page: ChatsRes = await post<ChatsRes>(Route.Chats, { o: next, n: 10 });
+      chats.push(...page.c);
+      next = page.nx;
+      continue;
+    }
+    const chat = chats[Number(pick)];
+    if (!chat) continue;
+    let older: number | undefined;
+    do {
+      const page: HistoryRes = await post<HistoryRes>(Route.History, older ? { c: chat[0], o: older, n: 15 } : { c: chat[0], n: 15 });
+      console.log(`\n--- ${chat[1]} (${page.m.length} msgs, ${JSON.stringify(page).length} bytes)`);
+      for (const [, from, text, date, flags] of page.m) {
+        const who = flags & Flag.Out ? 'You' : from;
+        console.log(`[${new Date(date * 1000).toLocaleString()}] ${who}: ${text}`);
+      }
+      older = page.nx;
+    } while (older !== undefined && (await rl.question('older? [y/N] ')).toLowerCase() === 'y');
+  }
 }
 
 async function main(): Promise<void> {
@@ -70,6 +121,7 @@ async function main(): Promise<void> {
     const r = await post<{ sid: string; me: string }>(Route.SessionResume, { t });
     sid = r.sid;
     console.log(`Resumed as ${r.me} (sid ${sid.slice(0, 6)}…)`);
+    await browse();
     if ((await rl.question('log out of Telegram? [y/N] ')).toLowerCase() === 'y') {
       await post(Route.AuthLogout);
       console.log('logged out');

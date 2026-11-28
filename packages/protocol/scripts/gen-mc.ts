@@ -7,7 +7,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CodeType, Err, Header, PROTOCOL_VERSION, Route, State } from '../src/index.ts';
+import { CodeType, Err, Flag, Header, PROTOCOL_VERSION, Route, State } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = resolve(here, '../../../apps/watch/source/gen/Protocol.mc');
@@ -35,6 +35,8 @@ ${block('ERR', Err)}
 ${block('CODE', CodeType)}
 
 ${block('R', Route)}
+
+${block('FLAG', Flag)}
 }
 `;
 

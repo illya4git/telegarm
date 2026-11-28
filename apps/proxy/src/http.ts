@@ -1,9 +1,11 @@
 import { Hono, type Context } from 'hono';
 import type { z } from 'zod';
 import {
+  ChatsReq,
   CodeReq,
   Err,
   Header,
+  HistoryReq,
   PasswordReq,
   PhoneReq,
   PROTOCOL_VERSION,
@@ -150,6 +152,20 @@ export function createApp(deps: AppDeps): Hono {
     await tg.logOut();
     await sessions.drop(sid!);
     return c.json({});
+  });
+
+  // ------------------------------------------------------------- content
+
+  app.post(Route.Chats, async (c) => {
+    const tg = session(c);
+    const { o, n } = await body(c, ChatsReq);
+    return c.json(await tg.chats(o, n));
+  });
+
+  app.post(Route.History, async (c) => {
+    const tg = session(c);
+    const { c: chat, o, n } = await body(c, HistoryReq);
+    return c.json(await tg.history(chat, o, n));
   });
 
   // -------------------------------------------------------------- errors

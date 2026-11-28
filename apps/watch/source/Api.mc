@@ -19,12 +19,28 @@ class Api {
 
     private var _cb as Method? = null;
     private var _path as String = "";
+    private var _body as Dictionary = {};
+    // Transparent re-login: the original call parked while /s/resume runs.
+    private var _retrying as Boolean = false;
+    private var _origCb as Method? = null;
+    private var _origPath as String = "";
+    private var _origBody as Dictionary = {};
 
     function initialize() {}
 
     // Sends `body` to `path`; `cb` receives (code as Number, data as Dictionary).
     // `data` is {} when the response had no JSON object body.
+    //
+    // If the proxy session has expired (idle timeout, proxy restart) and a
+    // token is stored, the session is resumed and the call retried once,
+    // without the caller noticing.
     function post(path as String, body as Dictionary, cb as Method) as Void {
+        _retrying = false;
+        _origCb = null;
+        _send(path, body, cb);
+    }
+
+    private function _send(path as String, body as Dictionary, cb as Method) as Void {
         var url = Prefs.proxyUrl();
         if (url.length() == 0) {
             lastMessage = "Set proxy URL in app settings";
@@ -33,6 +49,7 @@ class Api {
         }
         _cb = cb;
         _path = path;
+        _body = body;
         var headers = {
             "Content-Type" => Communications.REQUEST_CONTENT_TYPE_JSON,
             Proto.HDR_CLIENT_KEY => Prefs.clientKey(),
@@ -52,6 +69,7 @@ class Api {
     // Drops any pending callback (e.g. the screen that asked has gone away).
     function cancel() as Void {
         _cb = null;
+        _origCb = null;
     }
 
     function onResponse(code as Number, data as Dictionary or String or Null) as Void {
@@ -61,8 +79,36 @@ class Api {
         var d = data instanceof Dictionary ? data : {};
         System.println("[api] " + _path + " -> " + code + " st=" + d.get("st") + " e=" + d.get("e") + " m=" + d.get("m")
             + (cb == null ? " (dropped)" : ""));
-        if (cb != null) {
-            cb.invoke(code, data instanceof Dictionary ? data : {});
+        if (cb == null) {
+            return;
+        }
+        var token = Prefs.token();
+        if (!_retrying && code == 200 && d.get("e") == Proto.ERR_SESSION && token != null
+            && !_path.equals(Proto.R_SESSION_OPEN) && !_path.equals(Proto.R_SESSION_RESUME)) {
+            _retrying = true;
+            _origCb = cb;
+            _origPath = _path;
+            _origBody = _body;
+            sid = null;
+            _send(Proto.R_SESSION_RESUME, { "t" => token }, method(:onAutoResume));
+            return;
+        }
+        cb.invoke(code, d);
+    }
+
+    function onAutoResume(code as Number, data as Dictionary) as Void {
+        var cb = _origCb;
+        _origCb = null;
+        if (cb == null) {
+            return;
+        }
+        var s = data.get("sid");
+        if (code == 200 && data.get("e") == null && s instanceof String) {
+            sid = s;
+            _send(_origPath, _origBody, cb);
+        } else {
+            // e.g. ERR_TOKEN: the caller handles it like any other error.
+            cb.invoke(code, data);
         }
     }
 

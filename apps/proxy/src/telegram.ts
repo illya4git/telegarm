@@ -1,6 +1,7 @@
 import { MemoryStorage, TelegramClient, type User } from '@mtcute/node';
-import { CodeType, Err, State, type AuthRes } from '@telegarm/protocol';
+import { CodeType, Err, State, type AuthRes, type ChatsRes, type HistoryRes } from '@telegarm/protocol';
 import type { Config } from './config.ts';
+import { ChatBrowser } from './content.ts';
 import { ApiError, asRpc, fromTelegram, isRpc } from './errors.ts';
 import { qrMatrix, type QrMatrix } from './qr.ts';
 
@@ -24,6 +25,8 @@ export interface AuthSession {
   signIn(code: string): Promise<AuthRes>;
   checkPassword(password: string): Promise<AuthRes>;
   status(): AuthRes;
+  chats(o: number, n: number): Promise<ChatsRes>;
+  history(chatId: string, older: number | undefined, n: number): Promise<HistoryRes>;
   logOut(): Promise<void>;
   destroy(): Promise<void>;
 }
@@ -236,6 +239,30 @@ export class TgSession implements AuthSession {
     this.#token = this.#deps.seal(await this.client.exportSession());
     this.#phone = this.#codeHash = this.#hint = undefined;
     this.state = State.Ready;
+  }
+
+  // -------------------------------------------------------------- content
+
+  #browser: ChatBrowser | undefined;
+
+  async chats(o: number, n: number): Promise<ChatsRes> {
+    this.#assert(State.Ready);
+    this.#browser ??= new ChatBrowser(this.client);
+    try {
+      return await this.#browser.chats(o, n);
+    } catch (e) {
+      throw fromTelegram(e);
+    }
+  }
+
+  async history(chatId: string, older: number | undefined, n: number): Promise<HistoryRes> {
+    this.#assert(State.Ready);
+    this.#browser ??= new ChatBrowser(this.client);
+    try {
+      return await this.#browser.history(chatId, older, n);
+    } catch (e) {
+      throw fromTelegram(e);
+    }
   }
 
   #assert(...allowed: State[]): void {

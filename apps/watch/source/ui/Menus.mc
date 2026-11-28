@@ -7,7 +7,7 @@ import Toybox.WatchUi;
 // Forwards the picked item id (a Symbol) to `onPick`; BACK sends :back
 // (or, without `handleBack`, falls through to the default pop/exit).
 class PickDelegate extends WatchUi.Menu2InputDelegate {
-    private var _onPick as Method; // (id as Symbol) as Void
+    private var _onPick as Method; // (id as Object) as Void: Symbol or Number
     private var _handleBack as Boolean;
 
     function initialize(onPick as Method, handleBack as Boolean) {
