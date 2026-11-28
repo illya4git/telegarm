@@ -136,6 +136,34 @@ export function messageText(
   return msg.forwarded ? `${note('[fwd]')} ${text}` : text;
 }
 
+/** Minimal structural view of one mtcute ReactionCount. */
+export interface ReactionLike {
+  /** Unicode emoji; null for custom (document) emoji, which the watch cannot draw. */
+  emoji: string | null;
+  count: number;
+  /** Sent by the current user. */
+  chosen: boolean;
+}
+
+/** Reaction kinds shown per message; the rest become "+N". */
+export const MAX_REACTIONS = 6;
+
+const shortCount = (n: number) => (n >= 1000 ? `${Math.floor(n / 100) / 10}k` : String(n));
+
+/**
+ * Rich reaction line, e.g. "👍3 ❤ 🔥2" (count only when > 1). The current
+ * user's reactions are wrapped in tag markers so the watch can colour them.
+ * Empty string for no reactions.
+ */
+export function reactionsText(reactions: readonly ReactionLike[], max = MAX_REACTIONS): string {
+  const parts = reactions.slice(0, max).map((r) => {
+    const s = (r.emoji === null ? EMOJI_PLACEHOLDER : emojiChar(r.emoji)) + (r.count > 1 ? shortCount(r.count) : '');
+    return r.chosen ? markTag(s) : s;
+  });
+  if (reactions.length > max) parts.push(`+${reactions.length - max}`);
+  return parts.join(' ');
+}
+
 const TAG_OPEN = String.fromCharCode(Markup.TagOpen);
 const TAG_CLOSE = String.fromCharCode(Markup.TagClose);
 

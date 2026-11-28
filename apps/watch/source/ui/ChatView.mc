@@ -14,7 +14,8 @@ import Toybox.WatchUi;
 // visible around the centre and may be cut by the bezel near the top/bottom
 // edges; scrolling brings any line to the centre.
 //
-// Rows are Proto MsgRow arrays: [id, from ("" = me), text, unix time, flags].
+// Rows are Proto MsgRow arrays: [id, from ("" = me), text, unix time, flags,
+// reactions?] (reactions: rich text, own ones tag-marked).
 // Wrapped lines are cached and rebuilt only when rows change.
 class ChatView extends WatchUi.View {
     // Older pages stop loading beyond this many messages (heap safety).
@@ -26,6 +27,14 @@ class ChatView extends WatchUi.View {
     const FULL_BAND = 45; // %
     // A new header (sender + time) is shown when the sender changes or after this pause.
     const HEADER_PAUSE = 1800;
+    // Reaction pills: kinds, inner padding, spacing, gap above, corner radius.
+    const PILL = 0;
+    const PILL_OWN = 1;
+    const PILL_MORE = 2;
+    const PILL_PAD = 4;
+    const PILL_GAP = 3;
+    const PILL_TOP = 4;
+    const PILL_RADIUS = 6;
 
     private var _title as String;
     private var _rows as Array<Array> = [] as Array<Array>;
@@ -182,9 +191,9 @@ class ChatView extends WatchUi.View {
         WatchUi.requestUpdate();
     }
 
-    // [lines, emojiMask, header] for one message; emoji lines are found once
-    // here so drawing never has to scan text, and the header (sender + time)
-    // is formatted once.
+    // [lines, emojiMask, header, pills] for one message; emoji lines are found
+    // once here so drawing never has to scan text, and the header (sender +
+    // time) is formatted once. pills: reaction layout (see layoutPills) or null.
     private function wrapMessage(dc as Graphics.Dc, text as String, row as Array) as Array {
         var out = ((row[4] as Number) & Proto.FLAG_OUT) != 0;
         var header = Ui.fit(dc, out ? "You" : row[1] as String, Graphics.FONT_XTINY, _width - 50) + "  " + Ui.time(row[3] as Number);
@@ -192,6 +201,11 @@ class ChatView extends WatchUi.View {
         var lines = Ui.wrapText(dc, text, Graphics.FONT_TINY, _width, rich);
         if (rich) {
             Rich.balanceTags(lines);
+        }
+        var pills = null;
+        var reactions = row.size() > 5 ? row[5] as String? : null;
+        if (reactions != null && reactions.length() > 0) {
+            pills = layoutPills(dc, reactions);
         }
         var mask = 0;
         if (rich) {
@@ -205,7 +219,55 @@ class ChatView extends WatchUi.View {
                 }
             }
         }
-        return [lines, mask, header];
+        return [lines, mask, header, pills];
+    }
+
+    // Reactions as pills, flowed into rows of the column width. The proxy
+    // sends space-separated tokens; tag-marked tokens are the user's own,
+    // "+N" counts the kinds not shown. Returns [[text, x, row, width, kind]].
+    private function layoutPills(dc as Graphics.Dc, text as String) as Array<Array> {
+        var open = Proto.MARK_TAG_OPEN.toChar().toString();
+        var close = Proto.MARK_TAG_CLOSE.toChar().toString();
+        var pills = [] as Array<Array>;
+        var x = 0;
+        var row = 0;
+        var rest = text;
+        while (rest.length() > 0) {
+            var sp = rest.find(" ");
+            var tok = (sp == null ? rest : rest.substring(0, sp)) as String;
+            rest = (sp == null ? "" : rest.substring(sp + 1, rest.length())) as String;
+            if (tok.length() == 0) {
+                continue;
+            }
+            var kind = PILL;
+            if (tok.find(open) == 0) {
+                kind = PILL_OWN;
+                tok = tok.substring(1, tok.length()) as String;
+                var end = tok.find(close);
+                if (end != null) {
+                    tok = tok.substring(0, end) as String;
+                }
+            } else if (tok.find("+") == 0) {
+                kind = PILL_MORE;
+            }
+            var pw = Rich.width(dc, tok, Graphics.FONT_XTINY) + (kind == PILL_MORE ? 0 : 2 * PILL_PAD);
+            if (x > 0 && x + pw > _width) {
+                row++;
+                x = 0;
+            }
+            pills.add([tok, x, row, pw, kind]);
+            x += pw + PILL_GAP;
+        }
+        return pills;
+    }
+
+    // Height of the reaction block below the body (0 without reactions).
+    private function pillsHeight(pills as Array<Array>?, pillH as Number) as Number {
+        if (pills == null || pills.size() == 0) {
+            return 0;
+        }
+        var rows = (pills[pills.size() - 1][2] as Number) + 1;
+        return PILL_TOP + rows * (pillH + PILL_GAP) - PILL_GAP;
     }
 
     private function build(dc as Graphics.Dc) as Void {
@@ -243,6 +305,7 @@ class ChatView extends WatchUi.View {
 
         var bodyH = dc.getFontHeight(Graphics.FONT_TINY);
         var headH = dc.getFontHeight(Graphics.FONT_XTINY);
+        var pillH = headH;
         // Per-message positions only (not per line): laying out is O(messages)
         // and drawing skips whole messages outside the viewport.
         var n = _rows.size();
@@ -266,7 +329,8 @@ class ChatView extends WatchUi.View {
             }
             prevFrom = from;
             prevTime = ts;
-            y += ((_wrapped[i] as Array)[0] as Array).size() * bodyH;
+            var cached = _wrapped[i] as Array;
+            y += (cached[0] as Array).size() * bodyH + pillsHeight(cached[3] as Array<Array>?, pillH);
         }
         _tops = tops;
         _heads = heads;
@@ -289,6 +353,37 @@ class ChatView extends WatchUi.View {
 
     // ----------------------------------------------------------- drawing
 
+    // Reaction pills with their block top at viewport y `top`: others'
+    // outlined, the user's own filled, "+N" as plain text.
+    private function drawPills(dc as Graphics.Dc, x0 as Number, top as Number, pills as Array<Array>, pillH as Number) as Void {
+        for (var k = 0; k < pills.size(); k++) {
+            var p = pills[k];
+            var py = top + (p[2] as Number) * (pillH + PILL_GAP);
+            if (py > _height) {
+                break;
+            }
+            if (py + pillH < 0) {
+                continue;
+            }
+            var px = x0 + (p[1] as Number);
+            var pw = p[3] as Number;
+            var kind = p[4] as Number;
+            var text = p[0] as String;
+            if (kind == PILL_MORE) {
+                Rich.draw(dc, px, _top + py, text, Graphics.FONT_XTINY, Ui.DIM, Ui.DIM);
+            } else if (kind == PILL_OWN) {
+                dc.setColor(Ui.MINE, Graphics.COLOR_TRANSPARENT);
+                dc.fillRoundedRectangle(px, _top + py, pw, pillH, PILL_RADIUS);
+                Rich.draw(dc, px + PILL_PAD, _top + py, text, Graphics.FONT_XTINY, Ui.BG, Ui.BG);
+            } else {
+                dc.setColor(Ui.ACCENT, Graphics.COLOR_TRANSPARENT);
+                dc.drawRoundedRectangle(px, _top + py, pw, pillH, PILL_RADIUS);
+                Rich.draw(dc, px + PILL_PAD, _top + py, text, Graphics.FONT_XTINY, Ui.FG, Ui.FG);
+            }
+        }
+        dc.setColor(Ui.FG, Graphics.COLOR_TRANSPARENT);
+    }
+
     function onUpdate(dc as Graphics.Dc) as Void {
         var w = dc.getWidth();
         var h = dc.getHeight();
@@ -304,6 +399,7 @@ class ChatView extends WatchUi.View {
         dc.setClip(0, _top, w, _height);
         var bodyH = dc.getFontHeight(Graphics.FONT_TINY);
         var headH = dc.getFontHeight(Graphics.FONT_XTINY);
+        var pillH = headH;
         var n = _rows.size();
         for (var i = _ready; i < n; i++) {
             var y = tops[i] - _scroll;
@@ -312,14 +408,15 @@ class ChatView extends WatchUi.View {
             }
             var cached = _wrapped[i] as Array;
             var lines = cached[0] as Array<String>;
-            var bottom = y + (heads[i] ? headH : 0) + lines.size() * bodyH;
+            var pills = cached[3] as Array<Array>?;
+            var bottom = y + (heads[i] ? headH : 0) + lines.size() * bodyH + pillsHeight(pills, pillH);
             if (bottom < 0) {
                 continue; // whole message above the viewport
             }
             if (heads[i]) {
                 var out = ((_rows[i][4] as Number) & Proto.FLAG_OUT) != 0;
                 if (y + headH >= 0) {
-                    dc.setColor(out ? Graphics.COLOR_GREEN : Ui.ACCENT, Graphics.COLOR_TRANSPARENT);
+                    dc.setColor(out ? Ui.MINE : Ui.ACCENT, Graphics.COLOR_TRANSPARENT);
                     dc.drawText(x0, _top + y, Graphics.FONT_XTINY, cached[2] as String, Graphics.TEXT_JUSTIFY_LEFT);
                 }
                 y += headH;
@@ -340,6 +437,9 @@ class ChatView extends WatchUi.View {
                 } else {
                     dc.drawText(x0, _top + ly, Graphics.FONT_TINY, lines[j], Graphics.TEXT_JUSTIFY_LEFT);
                 }
+            }
+            if (pills != null) {
+                drawPills(dc, x0, y + lines.size() * bodyH + PILL_TOP, pills, pillH);
             }
         }
         dc.clearClip();

@@ -1,7 +1,22 @@
 import type { Dialog, Message, Peer, TelegramClient } from '@mtcute/node';
-import { Err, Flag, PAGE_BYTES, type ChatRow, type ChatsRes, type HistoryRes, type MsgRow } from '@telegarm/protocol';
+import {
+  Err,
+  Flag,
+  PAGE_BYTES,
+  type ChatRow,
+  type ChatsRes,
+  type HistoryRes,
+  type MsgRow,
+} from '@telegarm/protocol';
 import { ApiError } from './errors.ts';
-import { messageText, oneLine, takeWithinBudget, truncate, type MediaLike } from './text.ts';
+import {
+  messageText,
+  oneLine,
+  reactionsText,
+  takeWithinBudget,
+  truncate,
+  type MediaLike,
+} from './text.ts';
 
 const MAX_CACHED_DIALOGS = 300;
 const TITLE_MAX = 40;
@@ -43,14 +58,30 @@ export function chatRow(d: Dialog): ChatRow {
   return [String(peer.id), truncate(title, TITLE_MAX), d.unreadCount, preview, flags];
 }
 
+/** Rich reaction line, '' for none. Telegram already orders reactions (most first). */
+function reactionsOf(m: Message): string {
+  const r = m.reactions;
+  if (!r) return '';
+  return reactionsText(
+    r.reactions.map((c) => ({
+      emoji: typeof c.emoji === 'string' ? c.emoji : null, // paid = "⭐"; custom emoji = document id
+      count: c.count,
+      chosen: c.order !== null,
+    })),
+  );
+}
+
 export function msgRow(m: Message): MsgRow {
-  return [
+  const row: MsgRow = [
     m.id,
     m.isOutgoing ? '' : truncate(oneLine(m.sender.displayName), SENDER_MAX),
     truncate(bodyOf(m, true), BODY_MAX),
     Math.floor(m.date.getTime() / 1000),
     m.isOutgoing ? Flag.Out : 0,
   ];
+  const reactions = reactionsOf(m);
+  if (reactions) row.push(reactions);
+  return row;
 }
 
 /**
@@ -86,7 +117,7 @@ export class ChatBrowser {
       limit: n,
       ...(older ? { offset: { id: older, date: 0 } } : {}),
     });
-    const rows = msgs.map(msgRow); // newest → oldest
+    const rows = msgs.map((m) => msgRow(m)); // newest → oldest
     const page = takeWithinBudget(rows, BUDGET);
     const oldest = page.at(-1);
     const more = page.length < rows.length || msgs.length === n;

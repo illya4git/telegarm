@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EMOJI_FIRST } from '@telegarm/protocol/emoji';
-import { clean, EMOJI_PLACEHOLDER as E, mediaTag, messageText, oneLine, takeWithinBudget, truncate } from './text.ts';
+import {
+  clean,
+  EMOJI_PLACEHOLDER as E,
+  emojiChar,
+  markTag,
+  mediaTag,
+  messageText,
+  oneLine,
+  reactionsText,
+  takeWithinBudget,
+  truncate,
+} from './text.ts';
 
 test('every emoji grapheme becomes one placeholder', () => {
   assert.equal(clean('hi 👋'), `hi ${E}`);
@@ -76,3 +87,20 @@ test('rich mode wraps proxy notes in invisible markers; plain mode does not', ()
   assert.equal(messageText({ text: 'look', media: { type: 'photo' }, action: null, forwarded: false }), '[photo] look');
   assert.equal(clean(`a${O}b${C}c`, true), 'abc'); // markers in incoming text are stripped
 });
+
+test('reactions: count when > 1, own reactions marked, custom emoji as placeholder, overflow', () => {
+  const up = emojiChar('👍');
+  const heart = emojiChar('❤️');
+  assert.equal(reactionsText([]), '');
+  assert.equal(
+    reactionsText([
+      { emoji: '👍', count: 3, chosen: false },
+      { emoji: '❤', count: 1, chosen: true },
+      { emoji: null, count: 1234, chosen: false },
+    ]),
+    `${up}3 ${markTag(heart)} ${E}1.2k`,
+  );
+  const many = Array.from({ length: 8 }, () => ({ emoji: '👍', count: 1, chosen: false }));
+  assert.equal(reactionsText(many, 6), `${Array(6).fill(up).join(' ')} +2`);
+});
+

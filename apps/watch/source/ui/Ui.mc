@@ -12,6 +12,8 @@ module Ui {
     const ERROR = Graphics.COLOR_RED;
     // Proxy notes in message bodies ("[photo]", "[fwd]").
     const TAG = Graphics.COLOR_YELLOW;
+    // The user's own things (own message headers, own reactions).
+    const MINE = Graphics.COLOR_GREEN;
 
     const CENTER = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
 

@@ -156,8 +156,21 @@ export interface ChatsRes {
   nx?: number;
 }
 
-/** [id, sender name ("" if outgoing), text, unix time, Flag bits] */
-export type MsgRow = [id: number, from: string, text: string, date: number, flags: number];
+/**
+ * [id, sender name ("" if outgoing), text, unix time, Flag bits, reactions?]
+ *
+ * `reactions` (omitted when empty) is rich text ready to draw, e.g. "👍3 ❤ 🔥2": emoji as font code
+ * points, count when > 1. Reactions sent by the current user are wrapped in the
+ * tag markers (Markup).
+ */
+export type MsgRow = [
+  id: number,
+  from: string,
+  text: string,
+  date: number,
+  flags: number,
+  reactions?: string,
+];
 
 export interface HistoryRes {
   /** Oldest → newest. */

@@ -32,6 +32,11 @@ class LabApp extends Application.AppBase {
         rows.add([8, "Bob", t("[voice 0:12]"), now - 40, 0]);
         rows.add([9, "", t("[file: quarterly-report-final-v2.pdf]") + " here " + e(197), now - 30, Proto.FLAG_OUT]);
         rows.add([10, "Bob", t("[sticker " + e(7) + "]"), now - 20, 0]);
+        // Reactions (row[5]): counts, own ones tag-marked, one wrapping over two lines.
+        rows[1].add(t(e(197)));
+        rows[2].add(e(197) + "3 " + t(e(1089)) + " " + e(580) + "12");
+        rows.add([11, "Alice", "Who is in for Friday?", now - 10, 0,
+            e(197) + "24 " + t(e(0) + "5") + " " + e(1089) + "3 " + e(999) + "2 " + e(35) + " " + e(1557) + " +3"]);
         view.setRows(rows, null);
         var delegate = new LabDelegate(view);
         _timer = new Timer.Timer();
