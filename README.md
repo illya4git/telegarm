@@ -1,37 +1,37 @@
 # Telegarm
 
-A minimal Telegram client for Garmin watches (Forerunner 55 first): a thin
-Monkey C app on the watch and a TypeScript proxy that speaks MTProto and
-compacts everything into tiny JSON.
+A minimal Telegram client for Garmin watches, built for the Forerunner 55
+(128 KB of app memory, 8-colour round screen, five buttons). A thin Monkey C
+app on the watch talks to a TypeScript proxy that speaks MTProto and squeezes
+everything into tiny, pre-formatted JSON.
 
 ```
-watch (Connect IQ) ──BLE──▶ phone (Garmin Connect) ──HTTPS──▶ Caddy ─▶ proxy ──MTProto──▶ Telegram
+┌─────────────────┐       ┌─────────────────┐       ┌─────────────────┐       ┌──────────┐
+│      Watch      │  BLE  │      Phone      │ HTTPS │      Proxy      │MTProto│ Telegram │
+│   apps/watch    │──────▶│ Garmin Connect  │──────▶│   apps/proxy    │──────▶│   API    │
+│   (Monkey C)    │       │  relays HTTP    │       │  (Node + TS)    │       │          │
+└─────────────────┘       └─────────────────┘       └─────────────────┘       └──────────┘
 ```
+
+**Status:** login (QR, phone + code, 2FA), chat list and reading chats with
+emoji work on the real watch; sending is next. See
+[docs/roadmap.md](docs/roadmap.md).
+
+| Doc | For |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | How it works: protocol, auth, proxy and watch modules, emoji, memory budgets, deployment |
+| [docs/roadmap.md](docs/roadmap.md) | What is done, what is next, known gaps |
+| [CLAUDE.md](CLAUDE.md) | Working notes for coding agents (commands, gotchas) |
+
+## Repository
 
 | Path | What |
 |---|---|
-| `apps/proxy` | Hono + mtcute proxy. Runs `.ts` directly on Node ≥ 24 (no build step) |
+| `apps/proxy` | Hono + mtcute proxy; runs `.ts` directly on Node ≥ 24 |
 | `apps/watch` | Connect IQ watch app (Monkey C) |
-| `packages/protocol` | Wire protocol: zod schemas, constants → generated `Protocol.mc` |
-| `tools` | Key generation, cross-platform Connect IQ build/sim wrapper, icon |
-
-## Auth model
-
-1. **Client key**: one shared pre-shared key (`CLIENT_KEY`), baked into the watch app
-   as the default of its settings. It only keeps foreign clients from opening a
-   proxy session; users are told apart by their Telegram tokens.
-2. **Proxy session**: a random id, in memory only, idle-expired
-   (`SESSION_IDLE_SEC`). The watch sends it with every call.
-3. **Telegram token**: mtcute's session string, sealed with AES-256-GCM
-   (`TOKEN_KEY`). It is handed to the watch once and kept in
-   `Application.Storage`. `/s/resume` turns it back into a live session. The
-   proxy never writes anything to disk, and a dump of the watch storage is
-   useless without the proxy's key.
-
-Login: **QR** (rendered on the watch from hex rows; rotates every ~30 s) or
-**phone + code**, both optionally followed by the **2FA password**. The phone
-number and the password can be typed on the watch with a 5-button wheel, or taken
-from app settings (baked from `.env` at build time and/or set in Garmin Connect).
+| `apps/emoji-lab` | Dev app rendering the real chat view with canned data |
+| `packages/protocol` | Wire protocol shared by both sides; generates `Protocol.mc` |
+| `tools` | Connect IQ build wrapper, emoji font generator, key generation |
 
 ## Setup
 
@@ -46,26 +46,31 @@ pnpm keys                # paste CLIENT_KEY / TOKEN_KEY into .env
 
 ```sh
 pnpm proxy:dev           # http://localhost:8080, reloads on change
-pnpm proxy:cli qr        # log in from the terminal (QR shown as text)
+pnpm proxy:cli qr        # log in from the terminal, then browse chats
 pnpm proxy:cli phone     # ... or by phone + code
 pnpm proxy:cli resume <token>
 pnpm test && pnpm typecheck
 ```
 
-Deploy (arm64 or amd64), next to an existing Caddy container:
+Deploy on the server (any arch; the image is built there):
 
 ```sh
-docker compose up -d --build     # see compose.yaml for the Caddyfile snippet
+git clone https://github.com/illya4git/telegarm.git && cd telegarm
+# create .env (TG_API_ID, TG_API_HASH, CLIENT_KEY, TOKEN_KEY)
+# optional compose.override.yaml to join your reverse-proxy network
+docker compose up -d --build
 ```
 
-Behind Cloudflare: keep `CLIENT_IP_HEADER=cf-connecting-ip`, and exempt the
-host from Bot Fight Mode / JS challenges. Garmin Connect cannot solve them, and
-requests would fail with "Bad proxy response".
+The container listens on 8080 and expects a TLS reverse proxy in front (real
+watches need HTTPS with a publicly trusted certificate). Set `CLIENT_IP_HEADER`
+to the header carrying the client IP (default `cf-connecting-ip`); behind
+Cloudflare, exempt the host from bot challenges, which Garmin Connect cannot
+solve. Update with `git pull && docker compose up -d --build`.
 
 ### Watch
 
-Requires the Connect IQ SDK (SDK Manager) and a developer key (taken from the
-VS Code `monkeyC.developerKeyPath` setting, or `CIQ_DEV_KEY`).
+Requires the Connect IQ SDK and a developer key (from the VS Code
+`monkeyC.developerKeyPath` setting, or `CIQ_DEV_KEY`).
 
 ```sh
 pnpm watch:build         # codegen + properties from .env + bin/telegarm.prg
@@ -73,19 +78,30 @@ pnpm watch:sim           # build and run in the simulator
 pnpm --filter @telegarm/watch package   # store-safe .iq with no secrets baked in
 ```
 
-Sideload: copy `apps/watch/bin/telegarm.prg` to `GARMIN/APPS/` on the watch over USB.
+Set `WATCH_PROXY_URL` in `.env` before building (`http://127.0.0.1:8080` for
+the simulator with "Use Device HTTPS Requirements" off; the real watch needs
+HTTPS). Sideload `apps/watch/bin/telegarm.prg` into `GARMIN/APPS/` over USB.
+Proxy URL, client key, phone and 2FA password can also be changed in Garmin
+Connect → device → Connect IQ apps → Telegarm → Settings. Anything baked from
+`.env` can be extracted from the `.prg`, so do not share personal builds.
 
-In the simulator, the proxy can be `http://localhost:8080` (set
-`WATCH_PROXY_URL`). Real devices need HTTPS with a publicly trusted certificate.
+### Using the watch app
 
-Watch controls on entry screens (old-phone style, the text ends with an editable
-slot that starts empty): UP/DOWN change the slot's character, START keeps it and
-opens a new slot (START on an empty slot submits), BACK clears the slot or deletes
-the previous character (cancels when there is no text), hold UP switches the
-character set (abc / ABC / 123 / #+= / абв / АБВ).
+- **Sign in:** QR (scan in Telegram → Settings → Devices) or phone + code,
+  then the 2FA password if set. Saved values from settings can be picked
+  instead of typing.
+- **Text entry:** UP/DOWN change the highlighted character (starts empty),
+  START keeps it (START on an empty slot submits), BACK deletes, hold UP
+  switches abc / ABC / 123 / #+= / абв / АБВ.
+- **Chats:** pick a chat; UP/DOWN scroll (UP at the top loads older
+  messages), START reloads, BACK returns to the list. "Account" at the end of
+  the list logs out.
 
-## Protocol changes
+## Changing things
 
-Edit `packages/protocol/src/index.ts`, then `pnpm gen` (the watch build also
-runs it). Bump `PROTOCOL_VERSION` on breaking changes: the proxy answers older
-or newer watches with `Err.Version`.
+- **Protocol:** edit `packages/protocol/src/index.ts`, run `pnpm gen` (the
+  watch build does it too), bump `PROTOCOL_VERSION` on breaking changes.
+- **Emoji fonts:** `pnpm emoji` regenerates the fonts and the proxy's map;
+  rebuild and deploy proxy and watch together.
+- Emoji glyphs are derived from [Noto Emoji](https://github.com/googlefonts/noto-emoji)
+  (SIL Open Font License, see `apps/watch/resources/emoji/OFL.txt`).
