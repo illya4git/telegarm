@@ -1,38 +1,55 @@
 /**
- * Turns Telegram content into short plain text the watch can render with its
- * built-in fonts. Everything the watch cannot draw is decided here, so later
- * features (emoji font, media previews) only change this module.
+ * Turns Telegram content into short text the watch can render. Everything the
+ * watch cannot draw is decided here, so later features (media previews) only
+ * change this module.
+ *
+ * Two flavours:
+ *  - rich  (message bodies, drawn by the app): emoji become one Private Use
+ *          Area character each, drawn from the watch's emoji font pages;
+ *  - plain (menu labels, drawn by the system): emoji become EMOJI_PLACEHOLDER.
  */
+import { Markup } from '@telegarm/protocol';
+import { EMOJI_FIRST, emojiKey } from '@telegarm/protocol/emoji';
+import emojiMap from '@telegarm/protocol/emoji-map.json' with { type: 'json' };
 
-/**
- * Stand-in for every emoji until the watch has an emoji font. Each emoji
- * grapheme (incl. ZWJ sequences, skin tones, flags, keycaps) becomes one of these.
- */
+/** Stand-in for emoji where the watch cannot draw them (and unknown emoji). */
 export const EMOJI_PLACEHOLDER = '*';
 
-const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|⃣/u;
-// Zero-width / formatting characters and C0/C1 controls, except \n.
-const INVISIBLE = /[​-‏‪-‮⁠-⁯﻿\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g;
+const EMOJI_INDEX = new Map<string, number>(Object.entries(emojiMap as Record<string, number>));
 
-export function replaceEmoji(text: string): string {
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u;
+// Zero-width / formatting characters and C0/C1 controls, except \n.
+const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g;
+// Private Use Area in incoming text would be mistaken for our emoji codes.
+const PUA = /[\uE000-\uF8FF]/g;
+
+/** The wire character for one emoji grapheme, or the placeholder. */
+export function emojiChar(grapheme: string): string {
+  const i = EMOJI_INDEX.get(emojiKey(grapheme));
+  return i === undefined ? EMOJI_PLACEHOLDER : String.fromCharCode(EMOJI_FIRST + i);
+}
+
+export function replaceEmoji(text: string, rich = false): string {
   if (!EMOJI.test(text)) return text;
   let out = '';
-  for (const { segment } of segmenter.segment(text)) out += EMOJI.test(segment) ? EMOJI_PLACEHOLDER : segment;
+  for (const { segment } of segmenter.segment(text)) {
+    out += EMOJI.test(segment) ? (rich ? emojiChar(segment) : EMOJI_PLACEHOLDER) : segment;
+  }
   return out;
 }
 
 /** Full normalisation for message bodies: emoji, invisible chars, blank lines. */
-export function clean(text: string): string {
-  return replaceEmoji(text.normalize('NFC'))
+export function clean(text: string, rich = false): string {
+  return replaceEmoji(text.normalize('NFC').replace(PUA, ''), rich)
     .replace(INVISIBLE, '')
-    .replace(/[ \t ]+/g, ' ')
+    .replace(/[ \t\u00A0]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
-/** Single line (previews, titles). */
+/** Single line, plain (menu titles and previews). */
 export const oneLine = (text: string) => clean(text).replace(/\s*\n\s*/g, ' / ');
 
 /** Cuts to `max` characters (by grapheme, never inside a surrogate pair). */
@@ -67,7 +84,7 @@ export interface MediaLike {
 }
 
 /** Short tag describing media, e.g. "[voice 0:12]"; null for none / link previews. */
-export function mediaTag(m: MediaLike | null): string | null {
+export function mediaTag(m: MediaLike | null, rich = false): string | null {
   if (!m) return null;
   const d = m.duration !== undefined ? ` ${duration(m.duration)}` : '';
   switch (m.type) {
@@ -80,7 +97,7 @@ export function mediaTag(m: MediaLike | null): string | null {
     case 'audio':
       return `[audio${m.title ? `: ${oneLine([m.performer, m.title].filter(Boolean).join(' - '))}` : d}]`;
     case 'sticker':
-      return `[sticker${m.emoji ? ` ${replaceEmoji(m.emoji)}` : ''}]`;
+      return `[sticker${m.emoji ? ` ${replaceEmoji(m.emoji, rich)}` : ''}]`;
     case 'document':
       return `[file${m.fileName ? `: ${oneLine(m.fileName)}` : ''}]`;
     case 'location':
@@ -93,7 +110,7 @@ export function mediaTag(m: MediaLike | null): string | null {
     case 'poll':
       return `[poll${m.question ? `: ${oneLine(m.question)}` : ''}]`;
     case 'dice':
-      return `[dice ${replaceEmoji(m.emoji ?? '')}]`.replace(' ]', ']');
+      return `[dice ${replaceEmoji(m.emoji ?? '', rich)}]`.replace(' ]', ']');
     case 'webpage':
       return null; // the URL is already in the text
     default:
@@ -102,18 +119,28 @@ export function mediaTag(m: MediaLike | null): string | null {
 }
 
 /** Body text for one message: media tag + caption, or a service note. */
-export function messageText(msg: {
-  text: string;
-  media: MediaLike | null;
-  action: { type: string } | null;
-  forwarded: boolean;
-}): string {
-  if (msg.action) return `[${msg.action.type.replace(/_/g, ' ')}]`;
-  const tag = mediaTag(msg.media);
-  const body = clean(msg.text);
-  const text = [tag, body].filter(Boolean).join(body.includes('\n') ? '\n' : ' ');
-  return msg.forwarded ? `[fwd] ${text}` : text;
+export function messageText(
+  msg: {
+    text: string;
+    media: MediaLike | null;
+    action: { type: string } | null;
+    forwarded: boolean;
+  },
+  rich = false,
+): string {
+  const note = (s: string) => (rich ? markTag(s) : s);
+  if (msg.action) return note(`[${msg.action.type.replace(/_/g, ' ')}]`);
+  const tag = mediaTag(msg.media, rich);
+  const body = clean(msg.text, rich);
+  const text = [tag && note(tag), body].filter(Boolean).join(body.includes('\n') ? '\n' : ' ');
+  return msg.forwarded ? `${note('[fwd]')} ${text}` : text;
 }
+
+const TAG_OPEN = String.fromCharCode(Markup.TagOpen);
+const TAG_CLOSE = String.fromCharCode(Markup.TagClose);
+
+/** Wraps a proxy-generated note in invisible markers (rich text only). */
+export const markTag = (s: string) => `${TAG_OPEN}${s}${TAG_CLOSE}`;
 
 /**
  * Takes items (in priority order) while the JSON stays under `budget` bytes.

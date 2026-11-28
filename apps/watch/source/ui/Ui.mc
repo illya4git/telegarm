@@ -10,17 +10,25 @@ module Ui {
     const ACCENT = Graphics.COLOR_BLUE;
     const DIM = Graphics.COLOR_LT_GRAY;
     const ERROR = Graphics.COLOR_RED;
+    // Proxy notes in message bodies ("[photo]", "[fwd]").
+    const TAG = Graphics.COLOR_YELLOW;
 
     const CENTER = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
 
     // Splits `text` into lines no wider than `width`: "\n" is a hard break,
     // lines break on spaces, and words wider than a line (URLs) are cut.
     function wrap(dc as Graphics.Dc, text as String, font as Graphics.FontType, width as Number) as Array<String> {
+        return wrapText(dc, text, font, width, Rich.hasSpecial(text));
+    }
+
+    // Same, with the emoji check done by the caller: `rich` = false measures
+    // whole words with the system font (no per-character work).
+    function wrapText(dc as Graphics.Dc, text as String, font as Graphics.FontType, width as Number, rich as Boolean) as Array<String> {
         var lines = [] as Array<String>;
         var rest = text;
         while (true) {
             var nl = rest.find("\n");
-            wrapParagraph(dc, (nl == null ? rest : rest.substring(0, nl)) as String, font, width, lines);
+            wrapParagraph(dc, (nl == null ? rest : rest.substring(0, nl)) as String, font, width, rich, lines);
             if (nl == null) {
                 break;
             }
@@ -29,47 +37,64 @@ module Ui {
         return lines;
     }
 
-    function wrapParagraph(dc as Graphics.Dc, para as String, font as Graphics.FontType, width as Number, lines as Array<String>) as Void {
+    function wrapParagraph(dc as Graphics.Dc, para as String, font as Graphics.FontType, width as Number, rich as Boolean, lines as Array<String>) as Void {
         if (para.length() == 0) {
             lines.add("");
             return;
         }
+        // Each word is measured once and line widths are summed: re-measuring the
+        // growing line per word is quadratic and trips the watchdog on long chats.
+        var spaceW = dc.getTextWidthInPixels(" ", font);
         var line = "";
+        var lineW = 0;
         var rest = para;
         while (rest.length() > 0) {
             var sp = rest.find(" ");
             var word = (sp == null ? rest : rest.substring(0, sp)) as String;
             rest = (sp == null ? "" : rest.substring(sp + 1, rest.length())) as String;
-            var candidate = line.length() == 0 ? word : line + " " + word;
-            if (dc.getTextWidthInPixels(candidate, font) <= width) {
-                line = candidate;
+            if (word.length() == 0) {
+                continue;
+            }
+            var ww = measure(dc, word, font, rich);
+            if (line.length() == 0 && ww <= width) {
+                line = word;
+                lineW = ww;
+                continue;
+            }
+            if (line.length() > 0 && lineW + spaceW + ww <= width) {
+                line += " " + word;
+                lineW += spaceW + ww;
                 continue;
             }
             if (line.length() > 0) {
                 lines.add(line);
             }
             // Hard-cut words that do not fit on a line of their own.
-            var ww = dc.getTextWidthInPixels(word, font);
             while (ww > width && word.length() > 1) {
                 var cut = word.length() * width / ww; // estimate, then fix up
                 if (cut < 1) {
                     cut = 1;
                 }
-                while (cut > 1 && dc.getTextWidthInPixels(word.substring(0, cut) as String, font) > width) {
+                while (cut > 1 && measure(dc, word.substring(0, cut) as String, font, rich) > width) {
                     cut--;
                 }
-                while (cut < word.length() - 1 && dc.getTextWidthInPixels(word.substring(0, cut + 1) as String, font) <= width) {
+                while (cut < word.length() - 1 && measure(dc, word.substring(0, cut + 1) as String, font, rich) <= width) {
                     cut++;
                 }
                 lines.add(word.substring(0, cut) as String);
                 word = word.substring(cut, word.length()) as String;
-                ww = dc.getTextWidthInPixels(word, font);
+                ww = measure(dc, word, font, rich);
             }
             line = word;
+            lineW = ww;
         }
         if (line.length() > 0) {
             lines.add(line);
         }
+    }
+
+    function measure(dc as Graphics.Dc, text as String, font as Graphics.FontType, rich as Boolean) as Number {
+        return rich ? Rich.width(dc, text, font) : dc.getTextWidthInPixels(text, font);
     }
 
     // "14:05" for today, otherwise "28.11 14:05".

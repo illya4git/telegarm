@@ -1,0 +1,17 @@
+﻿<?xml version="1.0"?>
+<!-- Dev lab: renders the real chat view with canned data. Not shipped. -->
+<iq:manifest version="3" xmlns:iq="http://www.garmin.com/xml/connectiq">
+    <iq:application id="6c394fba7ff344f49507e4595ef97ad8" type="watch-app" name="@Strings.AppName"
+        entry="LabApp" launcherIcon="@Drawables.LauncherIcon" minApiLevel="3.4.0">
+        <iq:products>
+            <iq:product id="fr55"/>
+        </iq:products>
+        <iq:permissions>
+            <iq:uses-permission id="Communications"/>
+        </iq:permissions>
+        <iq:languages>
+            <iq:language>eng</iq:language>
+        </iq:languages>
+        <iq:barrels/>
+    </iq:application>
+</iq:manifest>

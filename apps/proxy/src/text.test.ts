@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { EMOJI_FIRST } from '@telegarm/protocol/emoji';
 import { clean, EMOJI_PLACEHOLDER as E, mediaTag, messageText, oneLine, takeWithinBudget, truncate } from './text.ts';
 
 test('every emoji grapheme becomes one placeholder', () => {
@@ -42,4 +43,36 @@ test('budget keeps at least one item and stops before overflowing', () => {
   assert.ok(taken.length > 1 && taken.length < 50);
   assert.ok(JSON.stringify(taken).length <= 1000);
   assert.equal(takeWithinBudget([['y'.repeat(5000)]], 1000).length, 1);
+});
+
+test('rich mode maps emoji to font code points, folding skin tones and VS16', () => {
+  const wave = clean('👋', true);
+  assert.equal(wave.length, 1);
+  assert.ok(wave.charCodeAt(0) >= EMOJI_FIRST && wave.charCodeAt(0) < 0xf8ff);
+  assert.equal(clean('👋🏽', true), wave); // skin tone folded
+  assert.equal(clean('❤', true), clean('❤️', true)); // unqualified = fully-qualified
+  assert.notEqual(clean('👨‍👩‍👧', true), clean('👨', true)); // ZWJ sequence is its own glyph
+  assert.equal(clean('hi 👋 ok', true), `hi ${wave} ok`);
+  assert.equal(clean('hi 👋 ok'), `hi ${E} ok`); // plain mode unchanged
+});
+
+test('private-use characters in incoming text are dropped', () => {
+  assert.equal(clean('a\uE000b', true), 'ab');
+});
+
+test('sticker tags carry the rich emoji only in rich mode', () => {
+  assert.equal(mediaTag({ type: 'sticker', emoji: '😀' }, true), `[sticker ${clean('😀', true)}]`);
+  assert.equal(messageText({ text: '😀', media: null, action: null, forwarded: false }, true).length, 1);
+});
+
+test('rich mode wraps proxy notes in invisible markers; plain mode does not', () => {
+  const O = '\uF8F0';
+  const C = '\uF8F1';
+  assert.equal(
+    messageText({ text: 'look', media: { type: 'photo' }, action: null, forwarded: true }, true),
+    `${O}[fwd]${C} ${O}[photo]${C} look`,
+  );
+  assert.equal(messageText({ text: '', media: null, action: { type: 'user_joined_link' }, forwarded: false }, true), `${O}[user joined link]${C}`);
+  assert.equal(messageText({ text: 'look', media: { type: 'photo' }, action: null, forwarded: false }), '[photo] look');
+  assert.equal(clean(`a${O}b${C}c`, true), 'abc'); // markers in incoming text are stripped
 });

@@ -284,6 +284,7 @@ class Flow {
 
     function closeChat() as Void {
         _chatView = null;
+        Rich.reset(); // free emoji font pages for the menus
         _api.cancel();
         loadChats();
     }

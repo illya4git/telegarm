@@ -77,6 +77,17 @@ export const Flag = {
   Out: 1, // message: sent by me
 } as const;
 
+/**
+ * Invisible markers in rich text (message bodies): text between TagOpen and
+ * TagClose is a proxy-generated note ("[photo]", "[fwd]", …), drawn in its
+ * own colour. Private Use Area, outside the emoji range; incoming PUA text is
+ * stripped by the proxy, so markers cannot be spoofed.
+ */
+export const Markup = {
+  TagOpen: 0xf8f0,
+  TagClose: 0xf8f1,
+} as const;
+
 /** Upper bound for one list response (JSON bytes) to keep the watch heap flat. */
 export const PAGE_BYTES = 3500;
 

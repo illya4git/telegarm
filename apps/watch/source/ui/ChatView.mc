@@ -1,6 +1,8 @@
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.Math;
+import Toybox.System;
+import Toybox.Timer;
 import Toybox.WatchUi;
 
 // Scrollable message history of one chat, newest at the bottom.
@@ -17,6 +19,8 @@ import Toybox.WatchUi;
 class ChatView extends WatchUi.View {
     // Older pages stop loading beyond this many messages (heap safety).
     const MAX_MESSAGES = 45;
+    // Stop loading older messages below this much free heap (bytes).
+    const MIN_FREE_HEAP = 30000;
     const GAP = 6; // between messages
     // Column width = the circle's chord at this fraction of the radius from the centre.
     const FULL_BAND = 45; // %
@@ -29,9 +33,20 @@ class ChatView extends WatchUi.View {
     private var _loading as Boolean = true;
     private var _status as String? = null;
 
-    // Layout cache: one entry per visual line: [contentY, text, kind].
-    // kind: 0 body, 1 header (other), 2 header (me).
-    private var _layout as Array<Array>? = null;
+    // Per-message wrap cache, parallel to _rows: null or [lines, emojiMask, header]
+    // (bit j set = line j contains emoji; lines beyond 30 are checked when laid out).
+    // Messages are wrapped once, so loading older rows only wraps the new batch.
+    private var _wrapped as Array = [] as Array;
+    // Rows from this index on are wrapped (wrapping runs newest-first in chunks).
+    private var _ready as Number = 0;
+    private var _timer as Timer.Timer? = null;
+    // Characters wrapped per redraw before continuing on a timer.
+    const WRAP_BUDGET = 1200;
+
+    // Layout: content y of each message top and whether it shows a header
+    // (valid from _ready on); null = needs build().
+    private var _tops as Array<Number>? = null;
+    private var _heads as Array<Boolean>? = null;
     private var _total as Number = 0;
     private var _scroll as Number = 0;
     private var _stickBottom as Boolean = true;
@@ -69,10 +84,12 @@ class ChatView extends WatchUi.View {
     // Replaces everything (first load / refresh) and jumps to the newest message.
     function setRows(rows as Array<Array>, next as Number?) as Void {
         _rows = rows;
+        _wrapped = new [rows.size()];
+        _ready = rows.size();
         _next = next;
         _loading = false;
         _status = null;
-        _layout = null;
+        _tops = null;
         _stickBottom = true;
         WatchUi.requestUpdate();
     }
@@ -80,25 +97,33 @@ class ChatView extends WatchUi.View {
     // Adds older rows on top, keeping the visible position.
     function prependRows(rows as Array<Array>, next as Number?) as Void {
         _anchor = _total - _scroll;
+        var wrapped = new [rows.size()];
+        wrapped.addAll(_wrapped);
+        _wrapped = wrapped;
+        _ready += rows.size();
         rows.addAll(_rows);
         _rows = rows;
         _next = next;
         _loading = false;
         _status = null;
-        _layout = null;
+        _tops = null;
         WatchUi.requestUpdate();
     }
 
+    // Older history is offered while under MAX_MESSAGES and the heap has room:
+    // long messages can fill it well before the count limit.
     function hasOlder() as Boolean {
-        return _next != null && _rows.size() < MAX_MESSAGES;
+        return _next != null && _rows.size() < MAX_MESSAGES
+            && System.getSystemStats().freeMemory > MIN_FREE_HEAP;
     }
 
     function olderCursor() as Number? {
         return _next;
     }
 
+    // Also true while wrapping is still in progress (older rows not laid out yet).
     function isLoading() as Boolean {
-        return _loading;
+        return _loading || _ready > 0;
     }
 
     // ------------------------------------------------------------ scroll
@@ -148,6 +173,41 @@ class ChatView extends WatchUi.View {
 
     // ------------------------------------------------------------ layout
 
+    // Timer continuation of build(): lay out again, keeping the view in place.
+    function continueWrap() as Void {
+        if (!_stickBottom && _anchor == null) {
+            _anchor = _total - _scroll;
+        }
+        _tops = null;
+        WatchUi.requestUpdate();
+    }
+
+    // [lines, emojiMask, header] for one message; emoji lines are found once
+    // here so drawing never has to scan text, and the header (sender + time)
+    // is formatted once.
+    private function wrapMessage(dc as Graphics.Dc, text as String, row as Array) as Array {
+        var out = ((row[4] as Number) & Proto.FLAG_OUT) != 0;
+        var header = Ui.fit(dc, out ? "You" : row[1] as String, Graphics.FONT_XTINY, _width - 50) + "  " + Ui.time(row[3] as Number);
+        var rich = Rich.hasSpecial(text);
+        var lines = Ui.wrapText(dc, text, Graphics.FONT_TINY, _width, rich);
+        if (rich) {
+            Rich.balanceTags(lines);
+        }
+        var mask = 0;
+        if (rich) {
+            for (var j = 0; j < lines.size(); j++) {
+                if (j >= 30) {
+                    mask |= 1; // keep non-zero: later lines are checked when laid out
+                    break;
+                }
+                if (Rich.hasSpecial(lines[j])) {
+                    mask |= 1 << j;
+                }
+            }
+        }
+        return [lines, mask, header];
+    }
+
     private function build(dc as Graphics.Dc) as Void {
         var r = dc.getWidth() / 2;
         _top = dc.getHeight() * 10 / 100;
@@ -158,34 +218,58 @@ class ChatView extends WatchUi.View {
         _bandTop = dc.getHeight() / 2 - d - _top;
         _bandBottom = dc.getHeight() / 2 + d - _top;
 
+        // Wrap a bounded amount of text per redraw, newest messages first, and
+        // continue on a timer: wrapping a long history in one event trips the
+        // watchdog. Only the wrapped (newest) suffix of the rows is laid out;
+        // older ones appear above as they are wrapped, without moving the view.
+        var budget = WRAP_BUDGET;
+        while (_ready > 0 && budget > 0) {
+            var i = _ready - 1;
+            if (_wrapped[i] == null) {
+                var text = _rows[i][2] as String;
+                _wrapped[i] = wrapMessage(dc, text, _rows[i]);
+                budget -= text.length() + 40;
+            }
+            _ready = i;
+        }
+        if (_ready > 0) {
+            var timer = _timer;
+            if (timer == null) {
+                timer = new Timer.Timer();
+                _timer = timer;
+            }
+            timer.start(method(:continueWrap), 50, false);
+        }
+
         var bodyH = dc.getFontHeight(Graphics.FONT_TINY);
         var headH = dc.getFontHeight(Graphics.FONT_XTINY);
-        var layout = [] as Array<Array>;
+        // Per-message positions only (not per line): laying out is O(messages)
+        // and drawing skips whole messages outside the viewport.
+        var n = _rows.size();
+        var tops = new [n] as Array<Number>;
+        var heads = new [n] as Array<Boolean>;
         var y = 0;
         var prevFrom = null;
         var prevTime = 0;
-        for (var i = 0; i < _rows.size(); i++) {
+        for (var i = _ready; i < n; i++) {
             var row = _rows[i];
             var from = row[1] as String;
             var ts = row[3] as Number;
-            var out = ((row[4] as Number) & Proto.FLAG_OUT) != 0;
-            if (i > 0) {
+            if (i > _ready) {
                 y += GAP;
             }
-            if (prevFrom == null || !from.equals(prevFrom) || ts - prevTime > HEADER_PAUSE) {
-                var who = out ? "You" : from;
-                layout.add([y, Ui.fit(dc, who, Graphics.FONT_XTINY, _width - 50) + "  " + Ui.time(ts), out ? 2 : 1]);
+            tops[i] = y;
+            var head = (prevFrom == null || !from.equals(prevFrom as String) || ts - prevTime > HEADER_PAUSE) as Boolean;
+            heads[i] = head;
+            if (head) {
                 y += headH;
             }
             prevFrom = from;
             prevTime = ts;
-            var lines = Ui.wrap(dc, row[2] as String, Graphics.FONT_TINY, _width);
-            for (var j = 0; j < lines.size(); j++) {
-                layout.add([y, lines[j], 0]);
-                y += bodyH;
-            }
+            y += ((_wrapped[i] as Array)[0] as Array).size() * bodyH;
         }
-        _layout = layout;
+        _tops = tops;
+        _heads = heads;
         _total = y;
 
         var anchor = _anchor;
@@ -210,36 +294,58 @@ class ChatView extends WatchUi.View {
         var h = dc.getHeight();
         dc.setColor(Ui.FG, Ui.BG);
         dc.clear();
-        if (_layout == null) {
+        if (_tops == null) {
             build(dc);
         }
-        var layout = _layout as Array<Array>;
+        var tops = _tops as Array<Number>;
+        var heads = _heads as Array<Boolean>;
         var x0 = (w - _width) / 2;
 
         dc.setClip(0, _top, w, _height);
         var bodyH = dc.getFontHeight(Graphics.FONT_TINY);
-        for (var i = 0; i < layout.size(); i++) {
-            var item = layout[i];
-            var y = (item[0] as Number) - _scroll;
-            if (y + bodyH < 0) {
-                continue;
-            }
+        var headH = dc.getFontHeight(Graphics.FONT_XTINY);
+        var n = _rows.size();
+        for (var i = _ready; i < n; i++) {
+            var y = tops[i] - _scroll;
             if (y > _height) {
                 break;
             }
-            var kind = item[2] as Number;
-            if (kind == 0) {
-                dc.setColor(Ui.FG, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(x0, _top + y, Graphics.FONT_TINY, item[1] as String, Graphics.TEXT_JUSTIFY_LEFT);
-            } else {
-                dc.setColor(kind == 2 ? Graphics.COLOR_GREEN : Ui.ACCENT, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(x0, _top + y, Graphics.FONT_XTINY, item[1] as String, Graphics.TEXT_JUSTIFY_LEFT);
+            var cached = _wrapped[i] as Array;
+            var lines = cached[0] as Array<String>;
+            var bottom = y + (heads[i] ? headH : 0) + lines.size() * bodyH;
+            if (bottom < 0) {
+                continue; // whole message above the viewport
+            }
+            if (heads[i]) {
+                var out = ((_rows[i][4] as Number) & Proto.FLAG_OUT) != 0;
+                if (y + headH >= 0) {
+                    dc.setColor(out ? Graphics.COLOR_GREEN : Ui.ACCENT, Graphics.COLOR_TRANSPARENT);
+                    dc.drawText(x0, _top + y, Graphics.FONT_XTINY, cached[2] as String, Graphics.TEXT_JUSTIFY_LEFT);
+                }
+                y += headH;
+            }
+            var mask = cached[1] as Number;
+            dc.setColor(Ui.FG, Graphics.COLOR_TRANSPARENT);
+            // First visible line only: lines above the viewport are skipped arithmetically.
+            var j = y < -bodyH ? (-y) / bodyH : 0;
+            for (; j < lines.size(); j++) {
+                var ly = y + j * bodyH;
+                if (ly > _height) {
+                    break;
+                }
+                var emoji = j < 30 ? (mask & (1 << j)) != 0 : (mask != 0 && Rich.hasSpecial(lines[j]));
+                if (emoji) {
+                    Rich.draw(dc, x0, _top + ly, lines[j], Graphics.FONT_TINY, Ui.FG, Ui.TAG);
+                    dc.setColor(Ui.FG, Graphics.COLOR_TRANSPARENT);
+                } else {
+                    dc.drawText(x0, _top + ly, Graphics.FONT_TINY, lines[j], Graphics.TEXT_JUSTIFY_LEFT);
+                }
             }
         }
         dc.clearClip();
 
-        if (layout.size() == 0) {
-            var msg = _status != null ? _status as String : (_loading ? "Loading..." : "No messages");
+        if (_ready >= n) { // nothing laid out yet
+            var msg = _status != null ? _status as String : (isLoading() ? "Loading..." : "No messages");
             dc.setColor(_status != null ? Ui.ERROR : Ui.DIM, Graphics.COLOR_TRANSPARENT);
             Ui.drawBlock(dc, h / 2, msg, Graphics.FONT_SMALL, w * 70 / 100);
             return;
@@ -251,10 +357,10 @@ class ChatView extends WatchUi.View {
         if (_status != null) {
             topText = _status as String;
             color = Ui.ERROR;
-        } else if (_loading) {
+        } else if (isLoading()) {
             topText = "Loading...";
         } else if (_scroll <= minScroll()) {
-            topText = hasOlder() ? "UP: older" : _rows.size() >= MAX_MESSAGES ? "(limit)" : "Start of chat";
+            topText = hasOlder() ? "UP: older" : _next != null ? "(limit)" : "Start of chat";
         }
         dc.setColor(color, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, _top / 2 + 2, Graphics.FONT_XTINY, Ui.fit(dc, topText, Graphics.FONT_XTINY, w * 45 / 100), Ui.CENTER);

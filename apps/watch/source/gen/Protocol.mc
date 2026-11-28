@@ -48,4 +48,7 @@ module Proto {
     const FLAG_PINNED = 1;
     const FLAG_MUTED = 2;
     const FLAG_OUT = 1;
+
+    const MARK_TAG_OPEN = 63728;
+    const MARK_TAG_CLOSE = 63729;
 }

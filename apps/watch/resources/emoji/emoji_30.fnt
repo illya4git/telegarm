@@ -1,0 +1,11 @@
+info face="TgEmoji" size=14 bold=0 italic=0 charset="" unicode=1 stretchH=100 smooth=0 aa=1 padding=0,0,0,0 spacing=1,1
+common lineHeight=14 base=12 scaleW=256 scaleH=15 pages=1 packed=0
+page id=0 file="emoji_30.png"
+chars count=7
+char id=59264 x=0 y=0 width=14 height=14 xoffset=0 yoffset=0 xadvance=15 page=0 chnl=15
+char id=59265 x=15 y=0 width=14 height=14 xoffset=0 yoffset=0 xadvance=15 page=0 chnl=15
+char id=59266 x=30 y=0 width=14 height=14 xoffset=0 yoffset=0 xadvance=15 page=0 chnl=15
+char id=59267 x=45 y=0 width=14 height=14 xoffset=0 yoffset=0 xadvance=15 page=0 chnl=15
+char id=59268 x=60 y=0 width=14 height=14 xoffset=0 yoffset=0 xadvance=15 page=0 chnl=15
+char id=59269 x=75 y=0 width=14 height=14 xoffset=0 yoffset=0 xadvance=15 page=0 chnl=15
+char id=59270 x=90 y=0 width=14 height=14 xoffset=0 yoffset=0 xadvance=15 page=0 chnl=15

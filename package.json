@@ -14,9 +14,11 @@
     "proxy:cli": "pnpm --filter @telegarm/proxy cli",
     "watch:build": "pnpm --filter @telegarm/watch build",
     "watch:sim": "pnpm --filter @telegarm/watch sim",
-    "keys": "node tools/gen-keys.ts"
+    "keys": "node tools/gen-keys.ts",
+    "emoji": "node tools/emoji/build-font.ts"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0"
   }

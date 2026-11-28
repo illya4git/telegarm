@@ -2,7 +2,11 @@
   "name": "@telegarm/protocol",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./emoji": "./src/emoji.ts",
+    "./emoji-map.json": "./src/emoji-map.json"
+  },
   "scripts": {
     "gen": "node scripts/gen-mc.ts",
     "typecheck": "tsc -p ."

@@ -13,13 +13,17 @@ const BUDGET = PAGE_BYTES - 32;
 
 const isGroup = (p: Peer) => p.type === 'chat' && p.chatType !== 'channel';
 
-function bodyOf(m: Message): string {
-  return messageText({
-    text: m.text,
-    media: m.media as MediaLike | null,
-    action: m.action,
-    forwarded: m.forward !== null,
-  });
+/** `rich`: emoji as font code points (history); plain: placeholders (menu previews). */
+function bodyOf(m: Message, rich: boolean): string {
+  return messageText(
+    {
+      text: m.text,
+      media: m.media as MediaLike | null,
+      action: m.action,
+      forwarded: m.forward !== null,
+    },
+    rich,
+  );
 }
 
 export function chatRow(d: Dialog): ChatRow {
@@ -33,7 +37,7 @@ export function chatRow(d: Dialog): ChatRow {
       : isGroup(peer) && last.sender.type === 'user'
         ? `${oneLine(last.sender.firstName)}: `
         : '';
-    preview = truncate(oneLine(who + bodyOf(last)), PREVIEW_MAX);
+    preview = truncate(oneLine(who + bodyOf(last, false)), PREVIEW_MAX);
   }
   const flags = (d.isPinned ? Flag.Pinned : 0) | (d.isMuted ? Flag.Muted : 0);
   return [String(peer.id), truncate(title, TITLE_MAX), d.unreadCount, preview, flags];
@@ -43,7 +47,7 @@ export function msgRow(m: Message): MsgRow {
   return [
     m.id,
     m.isOutgoing ? '' : truncate(oneLine(m.sender.displayName), SENDER_MAX),
-    truncate(bodyOf(m), BODY_MAX),
+    truncate(bodyOf(m, true), BODY_MAX),
     Math.floor(m.date.getTime() / 1000),
     m.isOutgoing ? Flag.Out : 0,
   ];

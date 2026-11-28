@@ -8,3 +8,7 @@ apps/watch/resources/settings/properties.xml
 
 # Server-local compose networking
 compose.override.yaml
+
+# Emoji lab build output, emoji generator downloads
+apps/emoji-lab/bin/
+tools/emoji/.cache/

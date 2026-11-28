@@ -1,0 +1,5 @@
+# Renders the real watch chat view (sources + resources of apps/watch) with
+# canned messages, to check emoji rendering and heap use without a proxy.
+project.manifest = manifest.xml
+base.sourcePath = source;../watch/source
+base.resourcePath = ../watch/resources
