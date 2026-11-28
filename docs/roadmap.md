@@ -26,6 +26,7 @@ watch app is sideloaded on a Forerunner 55.
   drawn in yellow.
 - Emoji in message bodies from 31 on-demand bitmap font pages.
 - Reactions under each message as pills (counts, own reactions filled).
+- Replies: one-line quote of the original (sender + excerpt) above the body.
 - Chat view stays within the watchdog and heap limits (chunked wrapping,
   visible-only drawing, free-heap guard).
 

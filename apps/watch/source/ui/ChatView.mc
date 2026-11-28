@@ -15,7 +15,8 @@ import Toybox.WatchUi;
 // edges; scrolling brings any line to the centre.
 //
 // Rows are Proto MsgRow arrays: [id, from ("" = me), text, unix time, flags,
-// reactions?] (reactions: rich text, own ones tag-marked).
+// reactions?, reply?] (reactions: rich text, own ones tag-marked; reply:
+// [name, text, flags] of the original).
 // Wrapped lines are cached and rebuilt only when rows change.
 class ChatView extends WatchUi.View {
     // Older pages stop loading beyond this many messages (heap safety).
@@ -35,6 +36,10 @@ class ChatView extends WatchUi.View {
     const PILL_GAP = 3;
     const PILL_TOP = 4;
     const PILL_RADIUS = 6;
+    // Reply quote: bar width, text indent after the bar, gap below.
+    const REPLY_BAR = 2;
+    const REPLY_INDENT = 6;
+    const REPLY_GAP = 1;
 
     private var _title as String;
     private var _rows as Array<Array> = [] as Array<Array>;
@@ -207,6 +212,10 @@ class ChatView extends WatchUi.View {
         if (reactions != null && reactions.length() > 0) {
             pills = layoutPills(dc, reactions);
         }
+        var reply = row.size() > 6 ? row[6] as Array? : null;
+        if (reply != null) {
+            reply = layoutReply(dc, reply);
+        }
         var mask = 0;
         if (rich) {
             for (var j = 0; j < lines.size(); j++) {
@@ -219,7 +228,33 @@ class ChatView extends WatchUi.View {
                 }
             }
         }
-        return [lines, mask, header, pills];
+        return [lines, mask, header, pills, reply];
+    }
+
+    // Proto ReplyRef [name, text, flags] → [name, text, nameColor], cut to one
+    // line of FONT_XTINY after the bar: name up to half the width, the rest
+    // for the (rich) text, "..." when it does not fit.
+    private function layoutReply(dc as Graphics.Dc, ref as Array) as Array {
+        var font = Graphics.FONT_XTINY;
+        var own = ((ref[2] as Number) & Proto.FLAG_OUT) != 0;
+        var name = own ? "You" : ref[0] as String;
+        var avail = _width - REPLY_INDENT;
+        if (name.length() > 0) {
+            name = Ui.fit(dc, name, font, avail / 2);
+            avail -= dc.getTextWidthInPixels(name + " ", font);
+        }
+        var text = ref[1] as String;
+        if (Rich.width(dc, text, font) > avail) {
+            var lines = Ui.wrapText(dc, text, font, avail - dc.getTextWidthInPixels("...", font), true);
+            Rich.balanceTags(lines);
+            text = lines.size() > 0 ? lines[0] + "..." : "";
+        }
+        return [name, text, own ? Ui.MINE : Ui.ACCENT];
+    }
+
+    // Height of the reply line above the body (0 for no reply).
+    private function replyHeight(reply as Array?, headH as Number) as Number {
+        return reply == null ? 0 : headH + REPLY_GAP;
     }
 
     // Reactions as pills, flowed into rows of the column width. The proxy
@@ -330,7 +365,8 @@ class ChatView extends WatchUi.View {
             prevFrom = from;
             prevTime = ts;
             var cached = _wrapped[i] as Array;
-            y += (cached[0] as Array).size() * bodyH + pillsHeight(cached[3] as Array<Array>?, pillH);
+            y += replyHeight(cached[4] as Array?, headH) + (cached[0] as Array).size() * bodyH
+                + pillsHeight(cached[3] as Array<Array>?, pillH);
         }
         _tops = tops;
         _heads = heads;
@@ -352,6 +388,21 @@ class ChatView extends WatchUi.View {
     }
 
     // ----------------------------------------------------------- drawing
+
+    // Reply quote at viewport y: a bar, then the name in its colour, then the text.
+    private function drawReply(dc as Graphics.Dc, x0 as Number, y as Number, reply as Array, lineH as Number) as Void {
+        var font = Graphics.FONT_XTINY;
+        dc.setColor(reply[2] as Number, Graphics.COLOR_TRANSPARENT);
+        dc.fillRectangle(x0, _top + y + 2, REPLY_BAR, lineH - 4);
+        var x = x0 + REPLY_INDENT;
+        var name = reply[0] as String;
+        if (name.length() > 0) {
+            dc.drawText(x, _top + y, font, name, Graphics.TEXT_JUSTIFY_LEFT);
+            x += dc.getTextWidthInPixels(name + " ", font);
+        }
+        Rich.draw(dc, x, _top + y, reply[1] as String, font, Ui.FG, Ui.TAG);
+        dc.setColor(Ui.FG, Graphics.COLOR_TRANSPARENT);
+    }
 
     // Reaction pills with their block top at viewport y `top`: others'
     // outlined, the user's own filled, "+N" as plain text.
@@ -409,7 +460,9 @@ class ChatView extends WatchUi.View {
             var cached = _wrapped[i] as Array;
             var lines = cached[0] as Array<String>;
             var pills = cached[3] as Array<Array>?;
-            var bottom = y + (heads[i] ? headH : 0) + lines.size() * bodyH + pillsHeight(pills, pillH);
+            var reply = cached[4] as Array?;
+            var bottom = y + (heads[i] ? headH : 0) + replyHeight(reply, headH) + lines.size() * bodyH
+                + pillsHeight(pills, pillH);
             if (bottom < 0) {
                 continue; // whole message above the viewport
             }
@@ -420,6 +473,12 @@ class ChatView extends WatchUi.View {
                     dc.drawText(x0, _top + y, Graphics.FONT_XTINY, cached[2] as String, Graphics.TEXT_JUSTIFY_LEFT);
                 }
                 y += headH;
+            }
+            if (reply != null) {
+                if (y + headH >= 0) {
+                    drawReply(dc, x0, y, reply, headH);
+                }
+                y += headH + REPLY_GAP;
             }
             var mask = cached[1] as Number;
             dc.setColor(Ui.FG, Graphics.COLOR_TRANSPARENT);

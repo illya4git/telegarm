@@ -10,6 +10,7 @@ import {
   messageText,
   oneLine,
   reactionsText,
+  replyExcerpt,
   takeWithinBudget,
   truncate,
 } from './text.ts';
@@ -104,3 +105,10 @@ test('reactions: count when > 1, own reactions marked, custom emoji as placehold
   assert.equal(reactionsText(many, 6), `${Array(6).fill(up).join(' ')} +2`);
 });
 
+test('reply excerpt is one short line and never leaves a note open', () => {
+  assert.equal(replyExcerpt('line one\n\nline two'), 'line one line two');
+  const long = replyExcerpt(`hi ${markTag(`[file: ${'x'.repeat(80)}]`)}`);
+  const [open = '', close = ''] = markTag('');
+  assert.ok(long.length <= 48 + 1 && long.endsWith(`${close}...`)); // + the closing marker
+  assert.equal(long.split(open).length, long.split(close).length);
+});

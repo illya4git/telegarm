@@ -7,12 +7,17 @@ import {
   type ChatsRes,
   type HistoryRes,
   type MsgRow,
+  type ReplyRef,
 } from '@telegarm/protocol';
 import { ApiError } from './errors.ts';
 import {
+  clean,
+  markTag,
+  mediaTag,
   messageText,
   oneLine,
   reactionsText,
+  replyExcerpt,
   takeWithinBudget,
   truncate,
   type MediaLike,
@@ -22,6 +27,7 @@ const MAX_CACHED_DIALOGS = 300;
 const TITLE_MAX = 40;
 const PREVIEW_MAX = 60;
 const SENDER_MAX = 32;
+const REPLY_NAME_MAX = 20;
 const BODY_MAX = 500;
 /** Room for the envelope (`{"c":…,"nx":123}`). */
 const BUDGET = PAGE_BYTES - 32;
@@ -71,7 +77,43 @@ function reactionsOf(m: Message): string {
   );
 }
 
-export function msgRow(m: Message): MsgRow {
+/**
+ * In a forum topic every message "replies" to the topic's first message;
+ * only replies with a thread id point at a real message.
+ */
+const isTopicPost = (m: Message) => m.replyToMessage?.isForumTopic === true && m.replyToMessage.threadId === null;
+
+/** Id of the same-chat message `m` replies to, if any. */
+function replyTargetId(m: Message): number | null {
+  const r = m.replyToMessage;
+  return r && r.origin === 'same_chat' && !isTopicPost(m) ? r.id : null;
+}
+
+/**
+ * What `m` replies to. `targets` holds same-chat originals by id (null =
+ * deleted; missing = lookup failed). A quote replaces the original's text.
+ */
+export function replyRef(m: Message, targets: ReadonlyMap<number, Message | null>): ReplyRef | undefined {
+  const r = m.replyToMessage;
+  if (!r || isTopicPost(m)) return undefined;
+  const quote = r.isQuote ? clean(r.quoteText, true) : '';
+  if (r.origin !== 'same_chat') {
+    // Another chat: Telegram sends the sender (and media), not the text.
+    const name = r.sender ? truncate(oneLine(r.sender.displayName), REPLY_NAME_MAX) : '';
+    const text = quote || mediaTag(r.media as MediaLike | null, true) || '';
+    return name || text ? [name, replyExcerpt(text), 0] : undefined;
+  }
+  const target = r.id === null ? undefined : targets.get(r.id);
+  if (target === undefined) return quote ? ['', replyExcerpt(quote), 0] : undefined;
+  if (target === null) return ['', markTag('[deleted]'), 0];
+  return [
+    target.isOutgoing ? '' : truncate(oneLine(target.sender.displayName), REPLY_NAME_MAX),
+    replyExcerpt(quote || bodyOf(target, true)),
+    target.isOutgoing ? Flag.Out : 0,
+  ];
+}
+
+export function msgRow(m: Message, reply?: ReplyRef): MsgRow {
   const row: MsgRow = [
     m.id,
     m.isOutgoing ? '' : truncate(oneLine(m.sender.displayName), SENDER_MAX),
@@ -80,7 +122,8 @@ export function msgRow(m: Message): MsgRow {
     m.isOutgoing ? Flag.Out : 0,
   ];
   const reactions = reactionsOf(m);
-  if (reactions) row.push(reactions);
+  if (reactions || reply) row.push(reactions);
+  if (reply) row.push(reply);
   return row;
 }
 
@@ -117,12 +160,31 @@ export class ChatBrowser {
       limit: n,
       ...(older ? { offset: { id: older, date: 0 } } : {}),
     });
-    const rows = msgs.map((m) => msgRow(m)); // newest → oldest
+    const targets = await this.#replyTargets(peer, msgs);
+    const rows = msgs.map((m) => msgRow(m, replyRef(m, targets))); // newest → oldest
     const page = takeWithinBudget(rows, BUDGET);
     const oldest = page.at(-1);
     const more = page.length < rows.length || msgs.length === n;
     page.reverse();
     return more && oldest ? { m: page, nx: oldest[0] } : { m: page };
+  }
+
+  /**
+   * Originals of same-chat replies: from the page itself, the rest in one
+   * request. Replies are decoration, so a failed lookup keeps the page.
+   */
+  async #replyTargets(peer: Peer, msgs: readonly Message[]): Promise<Map<number, Message | null>> {
+    const found = new Map<number, Message | null>(msgs.map((m) => [m.id, m]));
+    const missing = [...new Set(msgs.map(replyTargetId))].filter((id): id is number => id !== null && !found.has(id));
+    if (missing.length > 0) {
+      try {
+        const got = await this.#client.getMessages(peer, missing);
+        missing.forEach((id, i) => found.set(id, got[i] ?? null));
+      } catch {
+        // shown without the original
+      }
+    }
+    return found;
   }
 
   #reset(): void {

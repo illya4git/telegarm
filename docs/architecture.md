@@ -45,9 +45,9 @@ Conventions:
   `m`, …). The watch parses responses into Dictionaries on a 128 KB heap; every
   byte counts.
 - **Lists are arrays of arrays**, not objects: `ChatRow = [id, title, unread,
-  preview, flags]`, `MsgRow = [id, from, text, unixTime, flags, reactions?]`
-  (optional trailing fields are omitted when empty, so adding one is backward
-  compatible).
+  preview, flags]`, `MsgRow = [id, from, text, unixTime, flags, reactions?,
+  reply?]` (optional trailing fields are omitted when empty, so adding one is
+  backward compatible).
 - **Responses are capped at ~3.5 KB** (`PAGE_BYTES`); the proxy stops adding
   rows when the budget is reached (`takeWithinBudget`) and returns a cursor.
 - **Protocol errors are HTTP 200 with `{e, m, w?}`.** Garmin Connect drops the
@@ -129,6 +129,13 @@ Text flavours (`text.ts`):
   at most 6 kinds then `+N`, custom emoji as `*`); the user's own
   reactions are wrapped in the tag markers. The watch draws each reaction as
   a pill below the body (outlined; own ones filled green; `+N` as plain text).
+- **Replies** (`MsgRow[6]` = `[name, text, flags]`): the original's sender
+  and a one-line rich excerpt (48 chars; the quoted part if the reply
+  quotes). Originals come from the same page, the rest from one batched
+  `getMessages` per page; deleted ones show `[deleted]`, a failed lookup
+  drops the reply. Forum topic posts are not treated as replies. The watch
+  cuts it to one small line above the body, after a bar in the name's
+  colour.
 - **Plain** (chat titles and previews, drawn by the system `Menu2`): emoji
   become `*`, no markers. System fonts cannot draw custom glyphs or colours.
 

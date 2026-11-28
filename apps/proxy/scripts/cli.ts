@@ -106,9 +106,11 @@ async function browse(): Promise<void> {
     do {
       const page: HistoryRes = await post<HistoryRes>(Route.History, older ? { c: chat[0], o: older, n: 15 } : { c: chat[0], n: 15 });
       console.log(`\n--- ${chat[1]} (${page.m.length} msgs, ${JSON.stringify(page).length} bytes)`);
-      for (const [, from, text, date, flags] of page.m) {
+      for (const [, from, text, date, flags, reactions, reply] of page.m) {
         const who = flags & Flag.Out ? 'You' : from;
+        if (reply) console.log(`    | ${reply[2] & Flag.Out ? 'You' : reply[0]}: ${reply[1]}`);
         console.log(`[${new Date(date * 1000).toLocaleString()}] ${who}: ${text}`);
+        if (reactions) console.log(`    ${reactions}`);
       }
       older = page.nx;
     } while (older !== undefined && (await rl.question('older? [y/N] ')).toLowerCase() === 'y');

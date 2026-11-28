@@ -157,9 +157,18 @@ export interface ChatsRes {
 }
 
 /**
- * [id, sender name ("" if outgoing), text, unix time, Flag bits, reactions?]
+ * The message a MsgRow replies to: [sender name, one-line rich text, Flag bits].
+ * Name is "" when unknown (e.g. the original was deleted); Flag.Out = sent by me.
+ */
+export type ReplyRef = [from: string, text: string, flags: number];
+
+/**
+ * [id, sender name ("" if outgoing), text, unix time, Flag bits, reactions?, reply?]
  *
- * `reactions` (omitted when empty) is rich text ready to draw, e.g. "👍3 ❤ 🔥2": emoji as font code
+ * Optional trailing fields are omitted when empty; `reactions` is "" when only
+ * `reply` is present.
+ *
+ * `reactions` is rich text ready to draw, e.g. "👍3 ❤ 🔥2": emoji as font code
  * points, count when > 1. Reactions sent by the current user are wrapped in the
  * tag markers (Markup).
  */
@@ -170,6 +179,7 @@ export type MsgRow = [
   date: number,
   flags: number,
   reactions?: string,
+  reply?: ReplyRef,
 ];
 
 export interface HistoryRes {

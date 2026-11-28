@@ -37,6 +37,11 @@ class LabApp extends Application.AppBase {
         rows[2].add(e(197) + "3 " + t(e(1089)) + " " + e(580) + "12");
         rows.add([11, "Alice", "Who is in for Friday?", now - 10, 0,
             e(197) + "24 " + t(e(0) + "5") + " " + e(1089) + "3 " + e(999) + "2 " + e(35) + " " + e(1557) + " +3"]);
+        // Replies (row[6] = [name, text, flags]): to text, to a tagged note, own, long quote cut.
+        rows.add([12, "Bob", "Me! " + e(197), now - 8, 0, "", ["Alice", "Who is in for Friday?", 0]]);
+        rows.add([13, "", "Nice shot", now - 6, Proto.FLAG_OUT, "", ["Bob", t("[photo]") + " look at this", 0]]);
+        rows.add([14, "Alice", "Sorry, Saturday works better for me", now - 4, 0, t(e(197)),
+            ["", "Great " + e(1089) + " also the rocket launch " + e(999) + " is today and tomorrow", Proto.FLAG_OUT]]);
         view.setRows(rows, null);
         var delegate = new LabDelegate(view);
         _timer = new Timer.Timer();

@@ -136,6 +136,15 @@ export function messageText(
   return msg.forwarded ? `${note('[fwd]')} ${text}` : text;
 }
 
+/** Quoted text of a reply: one line, short (the watch shows a single line). */
+export const REPLY_MAX = 48;
+
+/** One-line excerpt of a (rich) message body for a reply quote; a note cut short is closed. */
+export function replyExcerpt(body: string): string {
+  const s = truncate(body.replace(/\s*\n\s*/g, ' '), REPLY_MAX);
+  return s.lastIndexOf(TAG_OPEN) > s.lastIndexOf(TAG_CLOSE) ? `${s.slice(0, -3)}${TAG_CLOSE}...` : s;
+}
+
 /** Minimal structural view of one mtcute ReactionCount. */
 export interface ReactionLike {
   /** Unicode emoji; null for custom (document) emoji, which the watch cannot draw. */
