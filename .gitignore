@@ -1,0 +1,7 @@
+node_modules/
+.env
+*.log
+
+# Connect IQ build output and generated, secret-bearing defaults
+apps/watch/bin/
+apps/watch/resources/settings/properties.xml

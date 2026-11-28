@@ -1,0 +1,387 @@
+import Toybox.Lang;
+import Toybox.Timer;
+import Toybox.WatchUi;
+
+// Screen flow + auth state machine on the watch side.
+//
+// Every screen is shown with switchToView, so the view stack stays one deep:
+// BACK on a root screen exits the app, everything else is routed explicitly.
+// Responses that arrive after the user moved on are dropped via `_step`.
+class Flow {
+    enum Step {
+        STEP_BUSY,
+        STEP_LOGIN,
+        STEP_QR,
+        STEP_ENTRY,
+        STEP_READY
+    }
+
+    const QR_POLL_MS = 2000;
+    const QR_MAX_NET_FAILS = 3;
+
+    private var _api as Api;
+    private var _step as Step = STEP_BUSY;
+    private var _next as Method? = null;
+
+    private var _qrView as QrView? = null;
+    private var _qrTimer as Timer.Timer? = null;
+    private var _qrVer as Number = -1;
+    private var _qrFails as Number = 0;
+
+    private var _codeTitle as String = "Login code";
+    private var _hint as String? = null;
+    private var _me as String = "";
+
+    function initialize() {
+        _api = new Api();
+    }
+
+    function initialView() as [WatchUi.Views] or [WatchUi.Views, WatchUi.InputDelegates] {
+        var token = Prefs.token();
+        if (token != null) {
+            _resume(token);
+            return [new StatusView("Telegarm", "Connecting...", null, false), new StatusDelegate(null, null)];
+        }
+        _step = STEP_LOGIN;
+        return [loginMenu(), new PickDelegate(method(:onLoginPick), false)];
+    }
+
+    function shutdown() as Void {
+        _stopQr();
+        _api.cancel();
+    }
+
+    // ------------------------------------------------------------- screens
+
+    private function _show(view as WatchUi.Views, delegate as WatchUi.InputDelegates) as Void {
+        WatchUi.switchToView(view, delegate, WatchUi.SLIDE_IMMEDIATE);
+    }
+
+    private function _busy(msg as String) as Void {
+        _step = STEP_BUSY;
+        _show(new StatusView("Telegarm", msg, null, false), new StatusDelegate(null, method(:showLogin)));
+    }
+
+    // Error screen: START runs `retry`, BACK returns to the login menu.
+    private function _fail(retry as Method) as Void {
+        _step = STEP_BUSY;
+        _show(new StatusView("Error " + _api.lastCode, _api.lastMessage, "START: retry", true), new StatusDelegate(retry, method(:showLogin)));
+    }
+
+    private function _entry(title as String, mode as EntryView.Mode, secret as Boolean, onDone as Method) as Void {
+        _step = STEP_ENTRY;
+        var view = new EntryView(title, mode, secret);
+        _show(view, new EntryDelegate(view, onDone, method(:showLogin)));
+    }
+
+    // Offers a value saved in app settings vs. typing it in.
+    private function _choose(title as String, savedLabel as String, onPick as Method) as Void {
+        _step = STEP_ENTRY;
+        _show(Menus.make(title, [["Use saved", savedLabel, :saved], ["Enter manually", null, :manual]]),
+            new PickDelegate(onPick, true));
+    }
+
+    private function loginMenu() as WatchUi.Menu2 {
+        return Menus.make("Sign in", [["QR code", "Scan with phone", :qr], ["Phone", "Login code", :phone]]);
+    }
+
+    function showLogin() as Void {
+        _stopQr();
+        _api.cancel();
+        _step = STEP_LOGIN;
+        _show(loginMenu(), new PickDelegate(method(:onLoginPick), false));
+    }
+
+    function showReady() as Void {
+        _step = STEP_READY;
+        _show(new StatusView("Signed in", _me, "START: menu", false), new StatusDelegate(method(:readyMenu), null));
+    }
+
+    function readyMenu() as Void {
+        _show(Menus.make(_me, [["Log out", "End Telegram session", :logout]]), new PickDelegate(method(:onReadyPick), true));
+    }
+
+    function onReadyPick(id as Symbol) as Void {
+        if (id == :logout) {
+            logout();
+        } else {
+            showReady();
+        }
+    }
+
+    // -------------------------------------------------------------- resume
+
+    private function _resume(token as String) as Void {
+        _step = STEP_BUSY;
+        _api.sid = null;
+        _api.post(Proto.R_SESSION_RESUME, { "t" => token }, method(:onResume));
+    }
+
+    function retryResume() as Void {
+        var token = Prefs.token();
+        if (token == null) {
+            showLogin();
+            return;
+        }
+        _busy("Connecting...");
+        _resume(token);
+    }
+
+    function onResume(code as Number, data as Dictionary) as Void {
+        var e = _api.check(code, data);
+        if (e == Api.OK) {
+            _api.sid = data["sid"] as String;
+            _me = _str(data.get("me"));
+            showReady();
+        } else if (e == Proto.ERR_TOKEN) {
+            Prefs.setToken(null);
+            showLogin();
+        } else {
+            _fail(method(:retryResume));
+        }
+    }
+
+    // ------------------------------------------------------- new session
+
+    function onLoginPick(id as Symbol) as Void {
+        _open(id == :qr ? method(:startQr) : method(:askPhone));
+    }
+
+    private function _open(next as Method) as Void {
+        _busy("Connecting...");
+        _next = next;
+        _api.sid = null;
+        _api.post(Proto.R_SESSION_OPEN, {}, method(:onOpen));
+    }
+
+    function onOpen(code as Number, data as Dictionary) as Void {
+        if (_api.check(code, data) != Api.OK) {
+            _fail(method(:showLogin));
+            return;
+        }
+        _api.sid = data["sid"] as String;
+        var next = _next;
+        _next = null;
+        if (next != null) {
+            next.invoke();
+        }
+    }
+
+    // Common handler for every auth response that succeeded.
+    private function _onAuthState(data as Dictionary) as Void {
+        var st = data["st"];
+        if (st == Proto.ST_READY) {
+            var t = data["t"];
+            if (t instanceof String) {
+                Prefs.setToken(t);
+            }
+            _me = _str(data.get("me"));
+            showReady();
+        } else if (st == Proto.ST_CODE_WAIT) {
+            var ty = data["ty"];
+            _codeTitle = ty == Proto.CODE_APP ? "Code from Telegram" : ty == Proto.CODE_SMS ? "Code from SMS" : "Login code";
+            askCode();
+        } else if (st == Proto.ST_PASSWORD_WAIT) {
+            var h = data["h"];
+            _hint = h instanceof String ? h : null;
+            askPassword();
+        } else {
+            showLogin();
+        }
+    }
+
+    // ------------------------------------------------------------------ QR
+
+    function startQr() as Void {
+        _step = STEP_QR;
+        _qrVer = -1;
+        _qrFails = 0;
+        var view = new QrView();
+        _qrView = view;
+        _show(view, new QrDelegate(method(:showLogin)));
+        pollQr();
+    }
+
+    function pollQr() as Void {
+        if (_step != STEP_QR) {
+            return;
+        }
+        _api.post(Proto.R_AUTH_QR, _qrVer >= 0 ? { "v" => _qrVer } : {}, method(:onQr));
+    }
+
+    function onQr(code as Number, data as Dictionary) as Void {
+        if (_step != STEP_QR) {
+            return;
+        }
+        var e = _api.check(code, data);
+        if (e == Api.NET && _qrFails < QR_MAX_NET_FAILS) {
+            _qrFails++;
+            _scheduleQr();
+            return;
+        }
+        if (e != Api.OK) {
+            _stopQr();
+            _fail(method(:showLogin));
+            return;
+        }
+        _qrFails = 0;
+        if (data["st"] == Proto.ST_QR_WAIT) {
+            var rows = data["r"];
+            var view = _qrView;
+            if (rows instanceof Array && view != null) {
+                _qrVer = data["v"] as Number;
+                view.setMatrix(data["n"] as Number, rows as Array<String>);
+            }
+            _scheduleQr();
+            return;
+        }
+        _stopQr();
+        _onAuthState(data);
+    }
+
+    private function _scheduleQr() as Void {
+        var timer = _qrTimer;
+        if (timer == null) {
+            timer = new Timer.Timer();
+            _qrTimer = timer;
+        }
+        timer.start(method(:pollQr), QR_POLL_MS, false);
+    }
+
+    private function _stopQr() as Void {
+        var timer = _qrTimer;
+        if (timer != null) {
+            timer.stop();
+        }
+        _qrTimer = null;
+        _qrView = null;
+    }
+
+    // --------------------------------------------------------------- phone
+
+    function askPhone() as Void {
+        var saved = Prefs.phone();
+        if (saved.length() > 0) {
+            _choose("Phone", saved, method(:onPhoneSource));
+        } else {
+            enterPhone();
+        }
+    }
+
+    function onPhoneSource(id as Symbol) as Void {
+        if (id == :saved) {
+            onPhoneEntered(Prefs.phone());
+        } else if (id == :manual) {
+            enterPhone();
+        } else {
+            showLogin();
+        }
+    }
+
+    function enterPhone() as Void {
+        _entry("Phone number", EntryView.MODE_PHONE, false, method(:onPhoneEntered));
+    }
+
+    function onPhoneEntered(phone as String) as Void {
+        _busy("Sending code...");
+        _api.post(Proto.R_AUTH_PHONE, { "p" => phone }, method(:onPhoneSent));
+    }
+
+    function onPhoneSent(code as Number, data as Dictionary) as Void {
+        var e = _api.check(code, data);
+        if (e == Api.OK) {
+            _onAuthState(data);
+        } else {
+            _fail(e == Proto.ERR_PHONE_INVALID ? method(:askPhone) : method(:showLogin));
+        }
+    }
+
+    // ---------------------------------------------------------------- code
+
+    function askCode() as Void {
+        _entry(_codeTitle, EntryView.MODE_DIGITS, false, method(:onCodeEntered));
+    }
+
+    function onCodeEntered(c as String) as Void {
+        _busy("Checking code...");
+        _api.post(Proto.R_AUTH_CODE, { "c" => c }, method(:onCodeChecked));
+    }
+
+    function onCodeChecked(code as Number, data as Dictionary) as Void {
+        var e = _api.check(code, data);
+        if (e == Api.OK) {
+            _onAuthState(data);
+        } else {
+            _fail(e == Proto.ERR_CODE_INVALID ? method(:askCode) : method(:showLogin));
+        }
+    }
+
+    // ------------------------------------------------------------ password
+
+    function askPassword() as Void {
+        if (Prefs.password().length() > 0) {
+            _choose("2FA password", "From settings", method(:onPasswordSource));
+        } else {
+            enterPassword();
+        }
+    }
+
+    function onPasswordSource(id as Symbol) as Void {
+        if (id == :saved) {
+            onPasswordEntered(Prefs.password());
+        } else if (id == :manual) {
+            enterPassword();
+        } else {
+            showLogin();
+        }
+    }
+
+    function enterPassword() as Void {
+        var hint = _hint;
+        _entry(hint != null ? "Hint: " + hint : "2FA password", EntryView.MODE_TEXT, true, method(:onPasswordEntered));
+    }
+
+    function onPasswordEntered(pw as String) as Void {
+        _busy("Checking password...");
+        _api.post(Proto.R_AUTH_PASSWORD, { "pw" => pw }, method(:onPasswordChecked));
+    }
+
+    function onPasswordChecked(code as Number, data as Dictionary) as Void {
+        var e = _api.check(code, data);
+        if (e == Api.OK) {
+            _onAuthState(data);
+        } else {
+            _fail(e == Proto.ERR_PASSWORD_INVALID ? method(:askPassword) : method(:showLogin));
+        }
+    }
+
+    // -------------------------------------------------------------- logout
+
+    function logout() as Void {
+        _busy("Logging out...");
+        _api.post(Proto.R_AUTH_LOGOUT, {}, method(:onLogout));
+    }
+
+    function onLogout(code as Number, data as Dictionary) as Void {
+        var e = _api.check(code, data);
+        if (e == Api.OK || e == Proto.ERR_TOKEN) {
+            Prefs.setToken(null);
+            _api.sid = null;
+            _me = "";
+            showLogin();
+        } else if (e == Proto.ERR_SESSION) {
+            // Proxy session idled out: resume, then the user can log out again.
+            retryResume();
+        } else {
+            _step = STEP_BUSY;
+            _show(new StatusView("Error " + _api.lastCode, _api.lastMessage, "START: retry", true),
+                new StatusDelegate(method(:logout), method(:showReady)));
+        }
+    }
+
+    // ---------------------------------------------------------------- misc
+
+    private function _str(v as Object?) as String {
+        return v instanceof String ? v : "";
+    }
+}

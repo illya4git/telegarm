@@ -1,0 +1,10 @@
+{
+  "name": "@telegarm/watch",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node ../../tools/watch.ts build",
+    "sim": "node ../../tools/watch.ts sim",
+    "package": "node ../../tools/watch.ts package"
+  }
+}

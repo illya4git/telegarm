@@ -1,0 +1,16 @@
+<!-- Editable in Garmin Connect → Device → Connect IQ apps → Telegarm → Settings.
+     Defaults come from properties.xml, generated from .env by `pnpm watch:build`. -->
+<settings>
+    <setting propertyKey="@Properties.proxyUrl" title="@Strings.SetProxyUrl">
+        <settingConfig type="url"/>
+    </setting>
+    <setting propertyKey="@Properties.clientKey" title="@Strings.SetClientKey">
+        <settingConfig type="password"/>
+    </setting>
+    <setting propertyKey="@Properties.phone" title="@Strings.SetPhone">
+        <settingConfig type="phone"/>
+    </setting>
+    <setting propertyKey="@Properties.password" title="@Strings.SetPassword">
+        <settingConfig type="password"/>
+    </setting>
+</settings>

@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Only MemoryStorage is used; mtcute's SQLite storage (native) is never loaded.
+allowBuilds:
+  better-sqlite3: false
+

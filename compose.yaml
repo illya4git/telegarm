@@ -1,0 +1,25 @@
+# Proxy behind an existing Caddy container. Caddyfile:
+#
+#   telegarm.example.com {
+#       reverse_proxy telegarm:8080
+#   }
+services:
+  telegarm:
+    build:
+      context: .
+      dockerfile: apps/proxy/Dockerfile
+    image: telegarm-proxy
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "8080"
+    # Nothing is ever written: sessions live in memory only.
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [caddy]
+
+networks:
+  caddy:
+    external: true # rename to your Caddy network

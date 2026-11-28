@@ -1,0 +1,23 @@
+{
+  "name": "telegarm",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "gen": "pnpm --filter @telegarm/protocol gen",
+    "typecheck": "pnpm -r typecheck && tsc -p .",
+    "test": "pnpm -r test",
+    "proxy:dev": "pnpm --filter @telegarm/proxy dev",
+    "proxy:cli": "pnpm --filter @telegarm/proxy cli",
+    "watch:build": "pnpm --filter @telegarm/watch build",
+    "watch:sim": "pnpm --filter @telegarm/watch sim",
+    "keys": "node tools/gen-keys.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

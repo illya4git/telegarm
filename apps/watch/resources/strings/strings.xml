@@ -1,0 +1,7 @@
+<strings>
+    <string id="AppName">Telegarm</string>
+    <string id="SetProxyUrl">Proxy URL</string>
+    <string id="SetClientKey">Client key</string>
+    <string id="SetPhone">Phone number (optional)</string>
+    <string id="SetPassword">2FA password (optional)</string>
+</strings>

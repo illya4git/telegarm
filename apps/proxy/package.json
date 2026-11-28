@@ -1,0 +1,23 @@
+{
+  "name": "@telegarm/proxy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=../../.env --watch src/main.ts",
+    "start": "node src/main.ts",
+    "cli": "node --env-file-if-exists=../../.env scripts/cli.ts",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@mtcute/node": "^0.32.8",
+    "@telegarm/protocol": "workspace:*",
+    "hono": "^4.10.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5"
+  }
+}
