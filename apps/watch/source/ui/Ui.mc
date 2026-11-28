@@ -7,8 +7,11 @@ import Toybox.Time.Gregorian;
 module Ui {
     const FG = Graphics.COLOR_WHITE;
     const BG = Graphics.COLOR_BLACK;
-    const ACCENT = Graphics.COLOR_BLUE;
-    const DIM = Graphics.COLOR_LT_GRAY;
+    const ACCENT = Graphics.COLOR_BLUE; // 0x00AAFF, shown as cyan on the FR55
+    // Secondary elements (hints, scrollbar track). The FR55 palette has no
+    // greys (LT_GRAY renders white) and COLOR_BLUE snaps to cyan (= ACCENT),
+    // so this is the pure blue 0x0000FF: dark on black, deliberately quiet.
+    const DIM = Graphics.COLOR_DK_BLUE;
     const ERROR = Graphics.COLOR_RED;
     // Proxy notes in message bodies ("[photo]", "[fwd]").
     const TAG = Graphics.COLOR_YELLOW;

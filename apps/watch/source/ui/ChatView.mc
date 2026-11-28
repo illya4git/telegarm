@@ -421,7 +421,7 @@ class ChatView extends WatchUi.View {
             var kind = p[4] as Number;
             var text = p[0] as String;
             if (kind == PILL_MORE) {
-                Rich.draw(dc, px, _top + py, text, Graphics.FONT_XTINY, Ui.DIM, Ui.DIM);
+                Rich.draw(dc, px, _top + py, text, Graphics.FONT_XTINY, Ui.FG, Ui.FG);
             } else if (kind == PILL_OWN) {
                 dc.setColor(Ui.MINE, Graphics.COLOR_TRANSPARENT);
                 dc.fillRoundedRectangle(px, _top + py, pw, pillH, PILL_RADIUS);
@@ -505,7 +505,7 @@ class ChatView extends WatchUi.View {
 
         if (_ready >= n) { // nothing laid out yet
             var msg = _status != null ? _status as String : (isLoading() ? "Loading..." : "No messages");
-            dc.setColor(_status != null ? Ui.ERROR : Ui.DIM, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(_status != null ? Ui.ERROR : Ui.ACCENT, Graphics.COLOR_TRANSPARENT);
             Ui.drawBlock(dc, h / 2, msg, Graphics.FONT_SMALL, w * 70 / 100);
             return;
         }

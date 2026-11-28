@@ -58,6 +58,12 @@ replaces whatever was running there.
   with Connect IQ's negative codes (`Api.NO_URL` = -90001).
 - Garmin Connect may drop bodies of non-2xx responses → protocol errors are
   HTTP 200 with `{e, m}`.
+- The FR55 screen has ~8 colours and **no greys**: `COLOR_LT_GRAY` renders
+  as white on the device (the simulator shows real grey; other greys snap
+  to a pure colour too). The palette is exactly black, white, red, green,
+  yellow, magenta, cyan `00FFFF` and blue `0000FF`; note `COLOR_BLUE`
+  (`00AAFF`) snaps to **cyan**, true blue is `COLOR_DK_BLUE`. Set things
+  apart with shape, size or a palette colour.
 - System fonts and `Menu2` cannot draw Private Use Area glyphs or colours:
   anything shown in a menu must be plain text from the proxy.
 - A `Menu2` with a String title uses a huge font; use `MenuTitle`.
