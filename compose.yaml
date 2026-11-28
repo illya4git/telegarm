@@ -1,8 +1,5 @@
-# Proxy behind an existing Caddy container. Caddyfile:
-#
-#   telegarm.example.com {
-#       reverse_proxy telegarm:8080
-#   }
+# Built on the server:  docker compose up -d --build
+# Listens on 8080 inside the container; networking/exposure is up to the host.
 services:
   telegarm:
     build:
@@ -18,8 +15,3 @@ services:
     tmpfs: [/tmp]
     mem_limit: 256m
     cpus: 0.5
-    networks: [caddy]
-
-networks:
-  caddy:
-    external: true # rename to your Caddy network

@@ -5,3 +5,6 @@ node_modules/
 # Connect IQ build output and generated, secret-bearing defaults
 apps/watch/bin/
 apps/watch/resources/settings/properties.xml
+
+# Server-local compose networking
+compose.override.yaml
