@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Build from the repo root:  docker build -f apps/proxy/Dockerfile -t telegarm-proxy .
 # Runs TypeScript directly (Node type stripping): no build step, no dist/.
 ARG NODE=24-alpine
@@ -18,14 +17,17 @@ ENV NODE_ENV=production \
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/packages/protocol/node_modules ./packages/protocol/node_modules
 COPY --from=deps /app/apps/proxy/node_modules ./apps/proxy/node_modules
+COPY package.json ./
+COPY packages/protocol/package.json packages/protocol/
+COPY packages/protocol/src packages/protocol/src
+COPY apps/proxy/package.json apps/proxy/
+COPY apps/proxy/src apps/proxy/src
 # Sources keep the host's file modes; a checkout made with a strict umask would
-# leave them unreadable for the `node` user. Force world-readable (still
-# root-owned, and the container runs read-only anyway).
-COPY --chmod=755 package.json ./
-COPY --chmod=755 packages/protocol/package.json packages/protocol/
-COPY --chmod=755 packages/protocol/src packages/protocol/src
-COPY --chmod=755 apps/proxy/package.json apps/proxy/
-COPY --chmod=755 apps/proxy/src apps/proxy/src
+# leave them unreadable for the `node` user. Make them world-readable (still
+# root-owned, and the container runs read-only anyway). A RUN step rather than
+# COPY --chmod, which needs BuildKit.
+RUN chmod -R a+rX package.json packages/protocol/package.json packages/protocol/src \
+    apps/proxy/package.json apps/proxy/src
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=60s --timeout=3s CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
