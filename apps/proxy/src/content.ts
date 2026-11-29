@@ -247,6 +247,8 @@ export class ChatBrowser {
 
   /** The current preview (one at a time), served in pages. */
   #preview: { key: string; pages: string[] } | undefined;
+  /** TEMPORARY A/B: previews served so far (odd: 6.5 KB pages, even: 8 KB). */
+  #previewCount = 0;
 
   /**
    * Dithered `size` × `size` preview of message `msgId`'s image (photo,
@@ -268,7 +270,10 @@ export class ChatBrowser {
     const key = newSessionId();
     const rows = encodeRows(img.idx, size, { split: true });
     logVariants(img.idx, size, rows);
-    const pages = pageRows(rows, PREVIEW_PAGE_BYTES - 100);
+    // TEMPORARY A/B: alternate the page size so both are measured under the same radio conditions.
+    const pageBytes = ++this.#previewCount % 2 === 1 ? 6500 : PREVIEW_PAGE_BYTES;
+    const pages = pageRows(rows, pageBytes - 100);
+    console.log(`preview A/B: #${this.#previewCount} page=${pageBytes} pages=${pages.length}`);
     this.#preview = { key, pages };
     return { k: key, w: img.w, h: img.h, ...page(pages, 0) };
   }
