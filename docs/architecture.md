@@ -194,6 +194,18 @@ folders, Archive, "Account" → Log out); BACK there exits.
 - **History:** opens on the newest page; UP at the top loads older messages
   (`/m` with `o`), keeping the visible position. Older loading stops at
   `MAX_MESSAGES` (45) or below `MIN_FREE_HEAP` (30 KB free).
+- **Selection:** START selects the message nearest the centre (blue band);
+  UP/DOWN move it one message and centre it, UP at the oldest loads older
+  ones; START opens the action menu (`Flow.showActions`, no actions yet),
+  BACK returns to free scrolling.
+- **Polling:** while the chat screen is shown, `Flow` fetches the newest page
+  every 10 s (`POLL_MS`) and `ChatView.mergeNewest` merges it: rows from the
+  page's oldest id on are replaced (edits, reactions, deletions), new ones
+  appended, older history kept; unchanged messages keep their wrapped lines,
+  new/changed ones are wrapped within the budget and take no space until
+  then. At the bottom the view follows new messages, otherwise it keeps its
+  place; the selection follows its message id. A poll is skipped while
+  another history request runs (`_historyReq`); a failed poll is silent.
 - **Performance (watchdog):** Connect IQ kills code that runs too long in one
   event. Hence: words are measured once (linear wrapping), messages without
   special chars skip per-character work, each message is wrapped once and

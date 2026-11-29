@@ -7,8 +7,11 @@ import Toybox.WatchUi;
 
 // Scrollable message history of one chat, newest at the bottom.
 //
-//   UP / DOWN  scroll (UP at the top loads older messages)
-//   START      reload newest          BACK   chat list
+//   scrolling:  UP / DOWN scroll (UP at the top loads older messages)
+//               START selects the message nearest the centre, BACK chat list
+//   selection:  UP / DOWN move it one message, START actions, BACK scrolling
+//
+// The owner merges fresh newest pages in (polling) with mergeNewest().
 //
 // The text column is sized for the middle of the round screen: lines are fully
 // visible around the centre and may be cut by the bezel near the top/bottom
@@ -47,11 +50,14 @@ class ChatView extends WatchUi.View {
     private var _loading as Boolean = true;
     private var _status as String? = null;
 
-    // Per-message wrap cache, parallel to _rows: null or [lines, emojiMask, header]
-    // (bit j set = line j contains emoji; lines beyond 30 are checked when laid out).
-    // Messages are wrapped once, so loading older rows only wraps the new batch.
+    // Per-message wrap cache, parallel to _rows: null or [lines, emojiMask,
+    // header, pills, reply] (bit j set = line j contains emoji; lines beyond 30
+    // are checked when laid out). Messages are wrapped once, so loading older
+    // rows only wraps the new batch, and a merge only the new/changed ones.
     private var _wrapped as Array = [] as Array;
-    // Rows from this index on are wrapped (wrapping runs newest-first in chunks).
+    // Rows from this index on are laid out (wrapping runs newest-first in
+    // chunks). A null entry at or after it (new or changed by a merge) takes no
+    // space until it is wrapped.
     private var _ready as Number = 0;
     private var _timer as Timer.Timer? = null;
     // Characters wrapped per redraw before continuing on a timer.
@@ -60,12 +66,17 @@ class ChatView extends WatchUi.View {
     // Layout: content y of each message top and whether it shows a header
     // (valid from _ready on); null = needs build().
     private var _tops as Array<Number>? = null;
+    private var _ends as Array<Number>? = null; // content y of each message bottom
     private var _heads as Array<Boolean>? = null;
     private var _total as Number = 0;
     private var _scroll as Number = 0;
     private var _stickBottom as Boolean = true;
     // Distance from the content bottom to keep when older rows are prepended.
     private var _anchor as Number? = null;
+    // Selected message (row index, laid out) or null while scrolling freely;
+    // _selCenter: the next layout centres it.
+    private var _sel as Number? = null;
+    private var _selCenter as Boolean = false;
 
     // Viewport (screen coordinates), set on first layout.
     private var _top as Number = 21;
@@ -105,6 +116,7 @@ class ChatView extends WatchUi.View {
         _status = null;
         _tops = null;
         _stickBottom = true;
+        _sel = null;
         WatchUi.requestUpdate();
     }
 
@@ -115,6 +127,10 @@ class ChatView extends WatchUi.View {
         wrapped.addAll(_wrapped);
         _wrapped = wrapped;
         _ready += rows.size();
+        var sel = _sel;
+        if (sel != null) {
+            _sel = sel + rows.size();
+        }
         rows.addAll(_rows);
         _rows = rows;
         _next = next;
@@ -122,6 +138,85 @@ class ChatView extends WatchUi.View {
         _status = null;
         _tops = null;
         WatchUi.requestUpdate();
+    }
+
+    // Merges a fresh newest page (oldest → newest, from polling): our rows from
+    // the page's oldest id on are replaced by it (edits, reactions, deletions),
+    // newer ones appended, older history kept. Unchanged messages keep their
+    // wrapped lines; the selection follows its message. A page that does not
+    // overlap ours (more new messages than a page) replaces everything.
+    function mergeNewest(rows as Array<Array>, next as Number?) as Void {
+        var n = _rows.size();
+        if (rows.size() == 0) {
+            return;
+        }
+        var oldest = rows[0][0] as Number;
+        var k = n;
+        while (k > 0 && (_rows[k - 1][0] as Number) >= oldest) {
+            k--;
+        }
+        if (k == n) {
+            setRows(rows, next);
+            return;
+        }
+        var sel = _sel;
+        var selId = sel != null ? _rows[sel][0] as Number : null;
+        var merged = _rows.slice(0, k) as Array<Array>;
+        var wrapped = _wrapped.slice(0, k);
+        var changed = rows.size() != n - k;
+        for (var i = 0; i < rows.size(); i++) {
+            var r = rows[i];
+            var cache = null;
+            for (var j = k; j < n; j++) {
+                if (_rows[j][0] == r[0]) {
+                    if (sameRow(_rows[j], r)) {
+                        cache = _wrapped[j];
+                    }
+                    break;
+                }
+            }
+            if (cache == null) {
+                changed = true;
+            }
+            merged.add(r);
+            wrapped.add(cache as Array?);
+        }
+        if (!changed) {
+            return;
+        }
+        _rows = merged;
+        _wrapped = wrapped;
+        if (_ready > merged.size()) {
+            _ready = merged.size();
+        }
+        if (sel != null) {
+            var at = merged.size() - 1;
+            while (at > _ready && (merged[at][0] as Number) > (selId as Number)) {
+                at--; // the selected message, or the next older one if it was deleted
+            }
+            _sel = at;
+            _selCenter = true;
+        }
+        _tops = null;
+        WatchUi.requestUpdate();
+    }
+
+    // Same content on screen (text, sender, flags, reactions, reply).
+    private function sameRow(a as Array, b as Array) as Boolean {
+        if (a.size() != b.size() || a[4] != b[4] || !(a[2] as String).equals(b[2] as String)
+                || !(a[1] as String).equals(b[1] as String)) {
+            return false;
+        }
+        if (a.size() > 5 && !(a[5] as String).equals(b[5] as String)) {
+            return false;
+        }
+        if (a.size() > 6) {
+            var ra = a[6] as Array;
+            var rb = b[6] as Array;
+            return (ra[0] as String).equals(rb[0] as String) && (ra[1] as String).equals(rb[1] as String)
+                && (ra[2] as Number) == (rb[2] as Number);
+        }
+        return true;
     }
 
     // Older history is offered while under MAX_MESSAGES and the heap has room:
@@ -167,6 +262,111 @@ class ChatView extends WatchUi.View {
         WatchUi.requestUpdate();
     }
 
+    // --------------------------------------------------------- selection
+
+    function isSelecting() as Boolean {
+        return _sel != null;
+    }
+
+    function selectedRow() as Array? {
+        var s = _sel;
+        return s != null ? _rows[s] : null;
+    }
+
+    // Selects the laid-out message nearest the centre of the viewport.
+    function select() as Void {
+        var tops = _tops;
+        var ends = _ends;
+        if (tops == null || ends == null) {
+            return;
+        }
+        var c = _scroll + _height / 2;
+        var best = null;
+        var bestD = 0;
+        for (var i = _ready; i < _rows.size(); i++) {
+            if (_wrapped[i] == null) {
+                continue;
+            }
+            var d = c < tops[i] ? tops[i] - c : (c > ends[i] ? c - ends[i] : 0);
+            if (best == null || d < bestD) {
+                best = i;
+                bestD = d;
+            }
+            if (tops[i] > c) {
+                break; // later messages are only farther away
+            }
+        }
+        if (best != null) {
+            _sel = best;
+            centerSel();
+            WatchUi.requestUpdate();
+        }
+    }
+
+    function unselect() as Void {
+        _sel = null;
+        _stickBottom = _scroll >= maxScroll();
+        WatchUi.requestUpdate();
+    }
+
+    // Moves the selection one message up. Returns true when it already is the
+    // oldest laid-out message (the caller may load older ones).
+    function selectPrev() as Boolean {
+        var s = _sel;
+        if (s == null) {
+            return false;
+        }
+        var i = s - 1;
+        while (i >= _ready && _wrapped[i] == null) {
+            i--;
+        }
+        if (i < _ready) {
+            return true;
+        }
+        _sel = i;
+        centerSel();
+        WatchUi.requestUpdate();
+        return false;
+    }
+
+    function selectNext() as Void {
+        var s = _sel;
+        if (s == null) {
+            return;
+        }
+        var i = s + 1;
+        while (i < _rows.size() && _wrapped[i] == null) {
+            i++;
+        }
+        if (i < _rows.size()) {
+            _sel = i;
+            centerSel();
+            WatchUi.requestUpdate();
+        }
+    }
+
+    // Scrolls the selected message to the middle of the fully visible band
+    // (its top to the band's top when it is taller than the band).
+    private function centerSel() as Void {
+        var s = _sel;
+        var tops = _tops;
+        var ends = _ends;
+        if (s == null || tops == null || ends == null) {
+            return;
+        }
+        var top = tops[s];
+        var h = ends[s] - top;
+        var y = h <= _bandBottom - _bandTop ? top + h / 2 - (_bandTop + _bandBottom) / 2 : top - _bandTop;
+        if (y > maxScroll()) {
+            y = maxScroll();
+        }
+        if (y < minScroll()) {
+            y = minScroll();
+        }
+        _scroll = y;
+        _stickBottom = false;
+    }
+
     // Half a screen: lines cut by the bezel at one edge end up in the middle.
     private function step() as Number {
         return _height / 2;
@@ -188,8 +388,10 @@ class ChatView extends WatchUi.View {
     // ------------------------------------------------------------ layout
 
     // Timer continuation of build(): lay out again, keeping the view in place.
+    // Older rows appear above, so the distance to the bottom is kept; merged
+    // rows (below or in view) keep the top instead.
     function continueWrap() as Void {
-        if (!_stickBottom && _anchor == null) {
+        if (!_stickBottom && _anchor == null && _ready > 0) {
             _anchor = _total - _scroll;
         }
         _tops = null;
@@ -314,6 +516,20 @@ class ChatView extends WatchUi.View {
         // watchdog. Only the wrapped (newest) suffix of the rows is laid out;
         // older ones appear above as they are wrapped, without moving the view.
         var budget = WRAP_BUDGET;
+        // New or changed messages from a merge first (newest first); until
+        // wrapped they take no space.
+        var pending = false;
+        for (var i = _rows.size() - 1; i >= _ready; i--) {
+            if (_wrapped[i] == null) {
+                if (budget <= 0) {
+                    pending = true;
+                    break;
+                }
+                var text = _rows[i][2] as String;
+                _wrapped[i] = wrapMessage(dc, text, _rows[i]);
+                budget -= text.length() + 40;
+            }
+        }
         while (_ready > 0 && budget > 0) {
             var i = _ready - 1;
             if (_wrapped[i] == null) {
@@ -323,7 +539,7 @@ class ChatView extends WatchUi.View {
             }
             _ready = i;
         }
-        if (_ready > 0) {
+        if (_ready > 0 || pending) {
             var timer = _timer;
             if (timer == null) {
                 timer = new Timer.Timer();
@@ -339,15 +555,23 @@ class ChatView extends WatchUi.View {
         // and drawing skips whole messages outside the viewport.
         var n = _rows.size();
         var tops = new [n] as Array<Number>;
+        var ends = new [n] as Array<Number>;
         var heads = new [n] as Array<Boolean>;
         var y = 0;
         var prevFrom = null;
         var prevTime = 0;
         for (var i = _ready; i < n; i++) {
+            var cached = _wrapped[i] as Array?;
+            if (cached == null) { // merged in, not wrapped yet: no space
+                tops[i] = y;
+                ends[i] = y;
+                heads[i] = false;
+                continue;
+            }
             var row = _rows[i];
             var from = row[1] as String;
             var ts = row[3] as Number;
-            if (i > _ready) {
+            if (prevFrom != null) {
                 y += GAP;
             }
             tops[i] = y;
@@ -358,11 +582,12 @@ class ChatView extends WatchUi.View {
             }
             prevFrom = from;
             prevTime = ts;
-            var cached = _wrapped[i] as Array;
             y += replyHeight(cached[4] as Array?, headH) + (cached[0] as Array).size() * bodyH
                 + pillsHeight(cached[3] as Array<Array>?, pillH);
+            ends[i] = y;
         }
         _tops = tops;
+        _ends = ends;
         _heads = heads;
         _total = y;
 
@@ -372,6 +597,10 @@ class ChatView extends WatchUi.View {
             _anchor = null;
         } else if (_stickBottom) {
             _scroll = maxScroll();
+        }
+        if (_selCenter) {
+            _selCenter = false;
+            centerSel();
         }
         if (_scroll > maxScroll()) {
             _scroll = maxScroll();
@@ -451,7 +680,10 @@ class ChatView extends WatchUi.View {
             if (y > _height) {
                 break;
             }
-            var cached = _wrapped[i] as Array;
+            var cached = _wrapped[i] as Array?;
+            if (cached == null) {
+                continue; // merged in, not wrapped yet
+            }
             var lines = cached[0] as Array<String>;
             var pills = cached[3] as Array<Array>?;
             var reply = cached[4] as Array?;
@@ -459,6 +691,11 @@ class ChatView extends WatchUi.View {
                 + pillsHeight(pills, pillH);
             if (bottom < 0) {
                 continue; // whole message above the viewport
+            }
+            if (i == _sel) {
+                // Selection: a band behind the whole message (half the gap around it).
+                dc.setColor(Ui.SELECT, Ui.SELECT);
+                dc.fillRectangle(0, _top + y - GAP / 2, w, bottom - y + GAP);
             }
             if (heads[i]) {
                 var out = ((_rows[i][4] as Number) & Proto.FLAG_OUT) != 0;
@@ -522,41 +759,55 @@ class ChatView extends WatchUi.View {
     }
 }
 
+// Scrolling: UP/DOWN scroll, START selects, BACK runs `onBack`.
+// Selection: UP/DOWN move it, START runs `onActions`, BACK unselects.
+// UP at the oldest loaded message (either mode) runs `onOlder`.
 class ChatDelegate extends WatchUi.BehaviorDelegate {
     private var _view as ChatView;
     private var _onOlder as Method;
-    private var _onRefresh as Method;
+    private var _onActions as Method;
     private var _onBack as Method;
 
-    function initialize(view as ChatView, onOlder as Method, onRefresh as Method, onBack as Method) {
+    function initialize(view as ChatView, onOlder as Method, onActions as Method, onBack as Method) {
         BehaviorDelegate.initialize();
         _view = view;
         _onOlder = onOlder;
-        _onRefresh = onRefresh;
+        _onActions = onActions;
         _onBack = onBack;
     }
 
     function onPreviousPage() as Boolean {
-        if (_view.scrollUp() && _view.hasOlder() && !_view.isLoading()) {
+        var atTop = _view.isSelecting() ? _view.selectPrev() : _view.scrollUp();
+        if (atTop && _view.hasOlder() && !_view.isLoading()) {
             _onOlder.invoke();
         }
         return true;
     }
 
     function onNextPage() as Boolean {
-        _view.scrollDown();
+        if (_view.isSelecting()) {
+            _view.selectNext();
+        } else {
+            _view.scrollDown();
+        }
         return true;
     }
 
     function onSelect() as Boolean {
-        if (!_view.isLoading()) {
-            _onRefresh.invoke();
+        if (_view.isSelecting()) {
+            _onActions.invoke();
+        } else {
+            _view.select();
         }
         return true;
     }
 
     function onBack() as Boolean {
-        _onBack.invoke();
+        if (_view.isSelecting()) {
+            _view.unselect();
+        } else {
+            _onBack.invoke();
+        }
         return true;
     }
 }

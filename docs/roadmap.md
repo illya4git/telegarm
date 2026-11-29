@@ -29,6 +29,8 @@ watch app is sideloaded on a Forerunner 55.
   drawn in yellow.
 - Emoji in message bodies from 31 on-demand bitmap font pages.
 - Reactions under each message as pills (counts, own reactions filled).
+- Message selection (START, UP/DOWN, START = action menu, still empty) and
+  automatic refresh of the open chat every 10 s.
 - Replies: one-line quote of the original (sender + excerpt) above the body.
 - Chat view stays within the watchdog and heap limits (chunked wrapping,
   visible-only drawing, free-heap guard).
@@ -39,7 +41,8 @@ Planned, roughly in order:
 
 1. **Sending.** Emoji reactions and/or canned replies first (5 buttons make
    free text impractical); later maybe phone-side dictation. Needs new
-   protocol routes and a picker UI.
+   protocol routes and a picker UI; actions hang off the message action
+   menu.
 2. **Explicit "mark as read"** action in a chat. Reading deliberately does
    not send read receipts today.
 3. **Media preview on demand:** a single dithered frame of a photo, video or
@@ -74,7 +77,8 @@ should only use resources while on screen.
   proxy filters the whole chat list).
 - **Sender names are plain:** names in chat headers and replies show emoji
   as `*` (drawn with the system font); could use `Rich` like titles.
-- **No live updates:** the chat view refreshes only on START.
+- **Polling cost:** one `/m` request every 10 s while a chat is open (the
+  chat list does not poll); tune `POLL_MS` if battery suffers.
 - **No automated watch tests;** the `emoji-lab` app is built by hand (see
   `CLAUDE.md`).
 - **Emoji glyph quality:** some detailed emoji become solid blobs at 1 bit

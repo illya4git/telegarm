@@ -3,6 +3,7 @@ import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.System;
 import Toybox.Time;
+import Toybox.Timer;
 import Toybox.WatchUi;
 
 // Shows the real ListView / ChatView with canned data (emoji from many font
@@ -118,7 +119,44 @@ class LabApp extends Application.AppBase {
         rows.add([14, "Alice", "Sorry, Saturday works better for me", now - 4, 0, t(e(197)),
             ["", "Great " + e(1089) + " also the rocket launch " + e(999) + " is today and tomorrow", Proto.FLAG_OUT]]);
         view.setRows(rows, null);
-        WatchUi.switchToView(view, new LabDelegate(view, method(:showList)), WatchUi.SLIDE_IMMEDIATE);
+        _chat = view;
+        _chatRows = rows.slice(0, null) as Array<Array>; // own copy: the view keeps `rows`
+        var timer = new Timer.Timer();
+        _poll = timer;
+        timer.start(method(:poll), 5000, true);
+        WatchUi.switchToView(view, new LabDelegate(view, method(:closeChat)), WatchUi.SLIDE_IMMEDIATE);
+    }
+
+    private var _chat as ChatView? = null;
+    private var _chatRows as Array<Array> = [] as Array<Array>;
+    private var _poll as Timer.Timer? = null;
+
+    // Simulated polling: a "newest page" of the last 5 messages plus a new one,
+    // with the reactions of the oldest of those changed.
+    function poll() as Void {
+        var view = _chat;
+        if (view == null) {
+            return;
+        }
+        var last = _chatRows[_chatRows.size() - 1];
+        var id = (last[0] as Number) + 1;
+        _chatRows.add([id, id % 2 == 0 ? "Bob" : "", "Polled message " + id + " " + e(id * 37 % 1900), Time.now().value(), id % 2 == 0 ? 0 : Proto.FLAG_OUT]);
+        var page = _chatRows.slice(_chatRows.size() - 6, null) as Array<Array>;
+        var changed = (page[0] as Array).slice(0, 5) as Array;
+        changed.add(e(197) + id);
+        page[0] = changed;
+        view.mergeNewest(page, null);
+        System.println("[lab] merged " + id + "; free=" + System.getSystemStats().freeMemory);
+    }
+
+    function closeChat() as Void {
+        var timer = _poll;
+        if (timer != null) {
+            timer.stop();
+        }
+        _poll = null;
+        _chat = null;
+        showList();
     }
 
     private function t(s as String) as String {
@@ -137,7 +175,7 @@ class LabDelegate extends ChatDelegate {
 
     function noop() as Void {}
 
-    // START: log heap use.
+    // START on a selected message (the app's action menu): log heap use.
     function report() as Void {
         var s = System.getSystemStats();
         System.println("[lab] used=" + s.usedMemory + " free=" + s.freeMemory + " total=" + s.totalMemory);

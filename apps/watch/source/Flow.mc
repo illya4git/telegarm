@@ -17,7 +17,8 @@ class Flow {
         STEP_READY,
         STEP_FOLDERS,
         STEP_CHATS,
-        STEP_CHAT
+        STEP_CHAT,
+        STEP_ACTIONS
     }
 
     const QR_POLL_MS = 2000;
@@ -52,6 +53,7 @@ class Flow {
 
     function shutdown() as Void {
         _stopQr();
+        _stopPoll();
         _api.cancel();
     }
 
@@ -120,6 +122,8 @@ class Flow {
 
     // The stored token was revoked (e.g. session terminated from another device).
     private function _signedOut() as Void {
+        _stopPoll();
+        _chatView = null;
         Prefs.setToken(null);
         _api.sid = null;
         _me = "";
@@ -146,7 +150,6 @@ class Flow {
     private var _chatsNext as Number? = null;
     private var _chatId as String = "";
     private var _chatView as ChatView? = null;
-    private var _olderPending as Boolean = false;
 
     function showChats() as Void {
         _step = STEP_CHATS;
@@ -311,24 +314,41 @@ class Flow {
 
     // ---------------------------------------------------------------- chat
 
+    // The open chat polls its newest page every POLL_MS (merged in place).
+    // One history request at a time: a poll is skipped while another is in
+    // flight, and a request for older messages supersedes a running poll.
+    const POLL_MS = 10000;
+    enum HistoryReq {
+        REQ_NONE,
+        REQ_NEWEST,
+        REQ_OLDER,
+        REQ_POLL
+    }
+    private var _historyReq as HistoryReq = REQ_NONE;
+    private var _pollTimer as Timer.Timer? = null;
+
     function openChat(i as Number) as Void {
         var row = (_chatList as ListView).row(i);
         _chatId = row[0] as String;
         var view = new ChatView(row[1] as String);
         _chatView = view;
-        _step = STEP_CHAT;
-        _show(view, new ChatDelegate(view, method(:loadOlder), method(:loadNewest), method(:closeChat)));
-        loadNewest();
+        showChat();
+        _historyReq = REQ_NEWEST;
+        view.setLoading(true);
+        _api.post(Proto.R_HISTORY, { "c" => _chatId, "n" => HISTORY_PAGE }, method(:onHistory));
+        var timer = new Timer.Timer();
+        _pollTimer = timer;
+        timer.start(method(:poll), POLL_MS, true);
     }
 
-    function loadNewest() as Void {
+    // Shows the open chat (again, e.g. after the action menu) in its last state.
+    function showChat() as Void {
         var view = _chatView;
         if (view == null) {
             return;
         }
-        _olderPending = false;
-        view.setLoading(true);
-        _api.post(Proto.R_HISTORY, { "c" => _chatId, "n" => HISTORY_PAGE }, method(:onHistory));
+        _step = STEP_CHAT;
+        _show(view, new ChatDelegate(view, method(:loadOlder), method(:showActions), method(:closeChat)));
     }
 
     function loadOlder() as Void {
@@ -340,14 +360,27 @@ class Flow {
         if (cursor == null) {
             return;
         }
-        _olderPending = true;
+        _historyReq = REQ_OLDER;
         view.setLoading(true);
         _api.post(Proto.R_HISTORY, { "c" => _chatId, "o" => cursor, "n" => HISTORY_PAGE }, method(:onHistory));
     }
 
-    function onHistory(code as Number, data as Dictionary) as Void {
+    // Timer: fetch the newest page quietly, unless busy or not on the chat screen.
+    function poll() as Void {
         var view = _chatView;
-        if (_step != STEP_CHAT || view == null) {
+        if (_step != STEP_CHAT || view == null || _historyReq != REQ_NONE || view.isLoading()) {
+            return;
+        }
+        _historyReq = REQ_POLL;
+        _api.post(Proto.R_HISTORY, { "c" => _chatId, "n" => HISTORY_PAGE }, method(:onHistory));
+    }
+
+    // Applied while the chat is open, also behind the action menu.
+    function onHistory(code as Number, data as Dictionary) as Void {
+        var req = _historyReq;
+        _historyReq = REQ_NONE;
+        var view = _chatView;
+        if (view == null) {
             return;
         }
         var e = _api.check(code, data);
@@ -355,25 +388,54 @@ class Flow {
             _signedOut();
             return;
         }
-        if (e != Api.OK) {
-            view.setError(_api.lastMessage);
+        var rows = data.get("m");
+        if (e != Api.OK || !(rows instanceof Array)) {
+            if (req != REQ_POLL) { // a failed poll just waits for the next one
+                view.setError(_api.lastMessage);
+            }
             return;
         }
-        var rows = data["m"] as Array<Array>;
         var next = data.get("nx") as Number?;
-        if (_olderPending) {
-            view.prependRows(rows, next);
+        if (req == REQ_OLDER) {
+            view.prependRows(rows as Array<Array>, next);
+        } else if (req == REQ_POLL) {
+            view.mergeNewest(rows as Array<Array>, next);
         } else {
-            view.setRows(rows, next);
+            view.setRows(rows as Array<Array>, next);
         }
     }
 
+    // START on a selected message. No actions yet: the menu is the entry point
+    // for them (reactions, replies, mark as read).
+    function showActions() as Void {
+        var view = _chatView;
+        if (view == null || view.selectedRow() == null) {
+            return;
+        }
+        _step = STEP_ACTIONS;
+        _show(Menus.make("Message", [["No actions yet", "BACK: return", :none]]), new PickDelegate(method(:onActionPick), true));
+    }
+
+    function onActionPick(id as Object) as Void {
+        showChat(); // :none and :back: back to the selection
+    }
+
     function closeChat() as Void {
+        _stopPoll();
         _chatView = null;
+        _historyReq = REQ_NONE;
         Rich.reset(); // free the chat's emoji font pages
         _api.cancel();
         showChats();
         loadChats();
+    }
+
+    private function _stopPoll() as Void {
+        var timer = _pollTimer;
+        if (timer != null) {
+            timer.stop();
+        }
+        _pollTimer = null;
     }
 
     // -------------------------------------------------------------- resume
