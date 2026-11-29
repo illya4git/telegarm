@@ -41,14 +41,6 @@ class ImageView extends WatchUi.View {
     // otherwise back-to-back ticks never let it run.
     private var _redrawPending as Boolean = false;
     private var _lastRedraw as Number = 0;
-    // MEASUREMENT (temporary): printed once the image is complete.
-    private var _mT0 as Number = 0; // first page arrived
-    private var _mTicks as Number = 0;
-    private var _mBusy as Number = 0; // ms spent drawing rows
-    private var _mDraws as Number = 0; // drawText calls
-    private var _mStarved as Number = 0; // ticks with no page to draw
-    private var _mRedraws as Number = 0;
-    private var _mRedrawMs as Number = 0;
 
     function initialize() {
         View.initialize();
@@ -77,11 +69,10 @@ class ImageView extends WatchUi.View {
         _font = WatchUi.loadResource(Rez.Fonts.pixels) as Graphics.FontType;
         _w = w;
         _h = h;
-        _mT0 = System.getTimer();
         // System.getTimer() counts from power-on and wraps after ~24.8 days, so it
         // can be negative: only differences are meaningful (an initial 0 was
         // never "500 ms ago", which stopped all progressive redraws).
-        _lastRedraw = _mT0 - REDRAW_MS;
+        _lastRedraw = System.getTimer() - REDRAW_MS;
     }
 
     function addPage(text as String) as Void {
@@ -120,8 +111,6 @@ class ImageView extends WatchUi.View {
         if (bitmap == null || font == null || _pages.size() == 0 || _y >= _h) {
             if (_y >= _h || bitmap == null) {
                 stop();
-            } else {
-                _mStarved++;
             }
             return;
         }
@@ -139,7 +128,6 @@ class ImageView extends WatchUi.View {
             :fromRepresentation => StringUtil.REPRESENTATION_BYTE_ARRAY,
             :toRepresentation => StringUtil.REPRESENTATION_STRING_PLAIN_TEXT
         };
-        var draws = 0;
         while (y < h && i < size) {
             var bg = val(page[i]);
             var k = val(page[i + 1]);
@@ -153,17 +141,10 @@ class ImageView extends WatchUi.View {
                 var col = val(page[i + 1]);
                 var n = val(page[i + 2]);
                 i += 3;
-                if (c >= Proto.IMG_COLOURS) { // fill run: n solid glyph columns
-                    c -= Proto.IMG_COLOURS;
-                    dc.setColor(palette[c], palette[c]);
-                    dc.fillRectangle(col * g, y, n * g, 1);
-                    continue;
-                }
                 var glyphs = StringUtil.convertEncodedString(page.slice(i, i + n), toText) as String;
                 i += n;
                 dc.setColor(palette[c], Graphics.COLOR_TRANSPARENT);
                 dc.drawText(col * g, y + GLYPH_DY, font, glyphs, Graphics.TEXT_JUSTIFY_LEFT);
-                draws++;
             }
             y++;
             if (System.getTimer() - t0 > MS_PER_TICK) {
@@ -177,15 +158,9 @@ class ImageView extends WatchUi.View {
             _pages.remove(page);
             _pos = 0;
         }
-        _mTicks++;
-        _mBusy += System.getTimer() - t0;
-        _mDraws += draws;
         if (y >= h) {
             _pages = [] as Array<ByteArray>;
             stop();
-            System.println("[img] drawn " + (System.getTimer() - _mT0) + " ms after first page: ticks=" + _mTicks
-                + " busy=" + _mBusy + "ms drawTexts=" + _mDraws + " starved=" + _mStarved
-                + " redraws=" + _mRedraws + "/" + _mRedrawMs + "ms");
         }
         var now = System.getTimer();
         if (y >= h || now - _lastRedraw >= REDRAW_MS) {
@@ -223,10 +198,7 @@ class ImageView extends WatchUi.View {
         dc.clear();
         var bitmap = _bitmap;
         if (bitmap != null) {
-            var t0 = System.getTimer();
             dc.drawBitmap((w - _w) / 2, (h - _h) / 2, bitmap);
-            _mRedraws++;
-            _mRedrawMs += System.getTimer() - t0;
         }
         if (bitmap == null || _error) {
             dc.setColor(_error ? Ui.ERROR : Ui.ACCENT, Graphics.COLOR_TRANSPARENT);

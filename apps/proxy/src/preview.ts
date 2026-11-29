@@ -230,28 +230,19 @@ const sym = (v: number) => {
 };
 const value = (code: number) => code - ImageCode.First - (code > ImageCode.Skip ? 1 : 0);
 
-/** Encoding variants (sizes are measured on real photos before choosing one). */
-export interface RowOptions {
-  /** Split a colour's glyph run at stretches of at least GAP_MIN empty glyphs. */
-  split?: boolean;
-  /** Send stretches of at least FILL_MIN full glyphs as one fill run. */
-  fills?: boolean;
-}
 /**
- * Splitting saves the empty glyphs (characters, ~0.23 ms each to draw) but a
- * new run costs 3 characters and ~1.6 ms per drawText (FR55 measurements), so
- * only stretches of 6+ empty glyphs are worth it.
+ * A colour's glyph run is split at stretches of at least GAP_MIN empty glyphs:
+ * that saves their characters (~0.23 ms each to draw) but a new run costs 3
+ * characters and ~1.6 ms per drawText (FR55 measurements).
  */
 const GAP_MIN = 6;
-const FILL_MIN = 4;
-const FULL = (1 << G) - 1;
 
 /**
  * One ImageCode row per pixel row of a size × size image: the most common
  * colour (inside the round screen) as background, the others as glyph runs
  * covering only their own span. Pixels outside the circle are left out.
  */
-export function encodeRows(idx: Uint8Array, size: number, opts: RowOptions = {}): string[] {
+export function encodeRows(idx: Uint8Array, size: number): string[] {
   const rows: string[] = [];
   const count = new Array<number>(8);
   for (let y = 0; y < size; y++) {
@@ -283,20 +274,15 @@ export function encodeRows(idx: Uint8Array, size: number, opts: RowOptions = {})
         }
         masks.push(mask);
       }
-      runs.push(...colourRuns(c, col0, masks, opts));
+      runs.push(...colourRuns(c, col0, masks));
     }
     rows.push(sym(bg) + sym(runs.length) + runs.join(''));
   }
   return rows;
 }
 
-/**
- * The runs for one colour's masks starting at column col0: one glyph run, or
- * with options split at long empty stretches and with long full stretches as
- * fill runs (colour + Colours).
- */
-function colourRuns(c: number, col0: number, masks: number[], opts: RowOptions): string[] {
-  if (!opts.split && !opts.fills) return [sym(c) + sym(col0) + sym(masks.length) + masks.map(sym).join('')];
+/** The glyph runs for one colour's masks from column col0, split at long empty stretches. */
+function colourRuns(c: number, col0: number, masks: number[]): string[] {
   const runs: string[] = [];
   let start = -1; // pending glyph run
   const flush = (end: number) => {
@@ -308,10 +294,7 @@ function colourRuns(c: number, col0: number, masks: number[], opts: RowOptions):
     const m = masks[i]!;
     let j = i;
     while (j < masks.length && masks[j] === m) j++;
-    if (opts.fills && m === FULL && j - i >= FILL_MIN) {
-      flush(i);
-      runs.push(sym(c + ImageCode.Colours) + sym(col0 + i) + sym(j - i));
-    } else if (opts.split && m === 0 && j - i >= GAP_MIN) {
+    if (m === 0 && j - i >= GAP_MIN) {
       flush(i);
     } else if (start < 0) {
       start = i;
@@ -353,10 +336,6 @@ export function decodeRows(text: string, size: number, fill: number): Uint8Array
       const c = next();
       const col0 = next();
       const n = next();
-      if (c >= ImageCode.Colours) { // fill run
-        row.fill(c - ImageCode.Colours, col0 * G, Math.min(size, (col0 + n) * G));
-        continue;
-      }
       for (let g = 0; g < n; g++) {
         const mask = next();
         for (let b = 0; b < G; b++) {

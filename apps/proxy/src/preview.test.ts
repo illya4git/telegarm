@@ -44,24 +44,24 @@ test('flat palette colours come out unchanged; a mid grey dithers to black and w
   assert.ok(Math.abs(black - white) < 32 * 32 * 0.1); // about half each
 });
 
-test('image rows: round trip inside the circle for every variant, JSON-safe characters only', () => {
+test('image rows: round trip inside the circle (runs split at gaps), JSON-safe characters only', () => {
   const size = 64;
   const idx = new Uint8Array(size * size);
   for (let i = 0; i < idx.length; i++) idx[i] = (i * 7 + Math.floor(i / 13)) % 8; // every colour, mixed
-  // Two solid stretches per third row: one becomes the background, the other
-  // a fill run (fills variant); the gaps they leave split other colours' runs.
+  // Two solid stretches per third row: one becomes the background; the gaps
+  // they leave split the other colours' runs.
   for (let y = 0; y < size; y += 3) {
     idx.fill(RED, y * size + 2, y * size + 30);
     idx.fill(PREVIEW_PALETTE.indexOf(0x00ff00), y * size + 30, y * size + 60);
   }
-  for (const opts of [{}, { split: true }, { fills: true }, { split: true, fills: true }]) {
-    const rows = encodeRows(idx, size, opts);
+  {
+    const rows = encodeRows(idx, size);
     assert.equal(rows.length, size);
     const text = rows.join('');
     const back = decodeRows(text, size, BLACK);
     for (let y = 0; y < size; y++) {
       const [left, right] = circleSpan(y, size);
-      for (let x = left; x < right; x++) assert.equal(back[y * size + x], idx[y * size + x], `${JSON.stringify(opts)} pixel ${x},${y}`);
+      for (let x = left; x < right; x++) assert.equal(back[y * size + x], idx[y * size + x], `pixel ${x},${y}`);
     }
     for (const ch of text) {
       const c = ch.charCodeAt(0);

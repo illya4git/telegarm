@@ -3,7 +3,6 @@ import {
   Err,
   Flag,
   Folder,
-  ImageCode,
   PAGE_BYTES,
   PREVIEW_PAGE_BYTES,
   type ChatRow,
@@ -144,26 +143,6 @@ export function msgRow(m: Message, reply?: ReplyRef): MsgRow {
   return row;
 }
 
-/**
- * TEMPORARY: sizes of encoding variants for real photos (numbers only), to
- * choose one. chars = data, runs = drawText/fill calls on the watch.
- */
-function logVariants(idx: Uint8Array, size: number, rows: string[]): void {
-  const stat = (r: string[]) => {
-    const text = r.join('');
-    let runs = 0;
-    for (const row of r) {
-      const k = row.charCodeAt(1); // the row's run count symbol
-      runs += k - ImageCode.First - (k > ImageCode.Skip ? 1 : 0);
-    }
-    return `${text.length}c/${runs}r`;
-  };
-  console.log(
-    `preview variants: sent(split)=${stat(rows)} base=${stat(encodeRows(idx, size))}` +
-      ` fills=${stat(encodeRows(idx, size, { fills: true }))} both=${stat(encodeRows(idx, size, { split: true, fills: true }))}`,
-  );
-}
-
 /** Page `o` of a preview, with the next page number if there is one. */
 function page(pages: readonly string[], o: number): PreviewPageRes {
   return o + 1 < pages.length ? { d: pages[o]!, nx: o + 1 } : { d: pages[o]! };
@@ -247,8 +226,6 @@ export class ChatBrowser {
 
   /** The current preview (one at a time), served in pages. */
   #preview: { key: string; pages: string[] } | undefined;
-  /** TEMPORARY A/B: previews served so far (odd: 6.5 KB pages, even: 8 KB). */
-  #previewCount = 0;
 
   /**
    * Dithered `size` × `size` preview of message `msgId`'s image (photo,
@@ -268,12 +245,7 @@ export class ChatBrowser {
       throw new ApiError(Err.BadRequest, 'Cannot read image');
     }
     const key = newSessionId();
-    const rows = encodeRows(img.idx, size, { split: true });
-    logVariants(img.idx, size, rows);
-    // TEMPORARY A/B: alternate the page size so both are measured under the same radio conditions.
-    const pageBytes = ++this.#previewCount % 2 === 1 ? 6500 : PREVIEW_PAGE_BYTES;
-    const pages = pageRows(rows, pageBytes - 100);
-    console.log(`preview A/B: #${this.#previewCount} page=${pageBytes} pages=${pages.length}`);
+    const pages = pageRows(encodeRows(img.idx, size), PREVIEW_PAGE_BYTES - 100);
     this.#preview = { key, pages };
     return { k: key, w: img.w, h: img.h, ...page(pages, 0) };
   }

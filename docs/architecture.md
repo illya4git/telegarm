@@ -231,13 +231,16 @@ carry `Flag.Image`; the action menu then offers "View image".
   watch does no per-pixel work (the FR55 needs ~1 ms per interpreted step;
   per-pixel decoding took about a minute per image). Each row is a background
   colour, then per further colour a start column and a run of 6-pixel pattern
-  glyphs. Pixels outside the round screen are not sent. A 208 px photo is
-  33–40k characters for a busy photo (10–18k for a simpler one), in pages
-  of up to 8 KB (`PREVIEW_PAGE_BYTES`; a request costs ~2.5–3 s over
-  Bluetooth almost regardless of size). A colour's run is split at 6+ empty
-  glyphs (less data, few extra calls: ~0.23 ms per glyph vs ~1.6 ms per
-  drawText on the FR55). Pages hold whole rows; `/p` returns the first page and a key, `/pp` the
-  rest by page number. A run colour of 8+ is a fill run (solid stretch).
+  glyphs. Pixels outside the round screen are not sent. A colour's run is
+  split at 6+ empty glyphs (less data, few extra calls: ~0.23 ms per glyph vs
+  ~1.6 ms per drawText on the FR55). A busy 208 px photo is 33–40k
+  characters, a simpler one 10–18k, in pages of up to 6.5 KB
+  (`PREVIEW_PAGE_BYTES`) holding whole rows; `/p` returns the first page and
+  a key, `/pp` the rest by page number.
+- **Speed (FR55, measured):** Bluetooth throughput is the limit, ~1.2–2 KB/s
+  depending on the session, so a busy photo takes ~24–33 s from tap to last
+  pixel, a simple one ~10–14 s; 6.5 and 8 KB pages were equally fast.
+  Drawing (~12 s for a busy photo) runs while later pages download.
 - **Watch** (`ImageView`): an 8-colour `BufferedBitmap` (~30 KB at 208 px).
   Per row: one `fillRectangle` with the background, then one `drawText` per
   further colour with the generated `pixels` font (`tools/pixel-font.ts`: 64

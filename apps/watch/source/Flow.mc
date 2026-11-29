@@ -471,15 +471,9 @@ class Flow {
         _previewNext = null;
         _previewBusy = true;
         var size = System.getDeviceSettings().screenWidth;
-        _mStart = System.getTimer();
-        _mReq = _mStart;
-        System.println("[img] start, free=" + System.getSystemStats().freeMemory + " timer=" + _mStart);
         _api.post(Proto.R_PREVIEW, { "c" => _chatId, "m" => row[0], "s" => size }, method(:onPreview));
     }
 
-    // MEASUREMENT (temporary): when "View image" was picked / the pending page was requested.
-    private var _mStart as Number = 0;
-    private var _mReq as Number = 0;
 
     function onPreview(code as Number, data as Dictionary) as Void {
         var view = _imageView;
@@ -508,9 +502,6 @@ class Flow {
 
     private function _previewData(view as ImageView, data as Dictionary) as Void {
         _previewBusy = false;
-        var now = System.getTimer();
-        System.println("[img] page: net=" + (now - _mReq) + "ms chars=" + (data["d"] as String).length()
-            + " at=" + (now - _mStart) + "ms queued=" + view.queued() + " free=" + System.getSystemStats().freeMemory);
         view.addPage(data["d"] as String);
         var nx = data.get("nx");
         _previewNext = nx instanceof Number ? nx : null;
@@ -526,7 +517,6 @@ class Flow {
             return;
         }
         _previewBusy = true;
-        _mReq = System.getTimer();
         _api.post(Proto.R_PREVIEW_PAGE, { "k" => _previewKey, "o" => next }, method(:onPreviewPage));
     }
 

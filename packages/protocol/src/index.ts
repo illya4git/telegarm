@@ -110,8 +110,6 @@ export const PREVIEW_PALETTE = [
  * The row is filled with palette colour `bg`; then each further colour is
  * drawn with the watch's glyph font from glyph column `col` (× `GlyphWidth`
  * px): each glyph is a mask of `GlyphWidth` pixels, the highest bit leftmost.
- * A `colour` of `Colours` or more is a fill run instead: colour − Colours
- * over `n` glyph columns from `col`, with no glyphs following.
  * Pixels outside the round screen are not encoded (invisible anyway). Pages
  * hold whole rows. The glyph font's characters use the same value mapping.
  */
@@ -120,15 +118,14 @@ export const ImageCode = {
   Skip: 0x5c,
   GlyphWidth: 6,
   Glyphs: 64,
-  Colours: 8,
 } as const;
 
 /**
- * Preview pages are bigger than other responses: a request costs ~2.5–3 s over
- * Bluetooth almost regardless of size. Bounded by the watch heap: ~33 KB free
- * while a preview loads, and a page can be drawn while the next one arrives.
+ * Preview pages are bigger than other responses (fewer round trips). Measured
+ * on the FR55, 6.5 and 8 KB pages load equally fast (Bluetooth throughput is
+ * the limit, ~1.2–2 KB/s); the smaller size leaves more heap while loading.
  */
-export const PREVIEW_PAGE_BYTES = 8000;
+export const PREVIEW_PAGE_BYTES = 6500;
 
 /**
  * Invisible markers in rich text (message bodies): text between TagOpen and
