@@ -4,6 +4,7 @@ import { after, test } from 'node:test';
 import { Err, Header, Route, State, type AuthRes, type ChatsRes, type FoldersRes, type HistoryRes } from '@telegarm/protocol';
 import { ClientKey, TokenSealer } from './crypto.ts';
 import { ApiError } from './errors.ts';
+import type { RenderedPreview } from './preview.ts';
 import { createApp } from './http.ts';
 import { SessionManager } from './sessions.ts';
 import type { AuthSession } from './telegram.ts';
@@ -53,6 +54,10 @@ class FakeSession implements AuthSession {
   async chats(f: number, o: number, n: number): Promise<ChatsRes> {
     if (this.state !== State.Ready) throw new ApiError(Err.WrongState, 'Wrong step');
     return { c: [[String(o), `chat ${f}/${o}`, 0, '', 0]], ...(n > 1 ? { nx: o + 1 } : {}) };
+  }
+  async preview(chatId: string, msgId: number, size: number): Promise<RenderedPreview> {
+    if (msgId === 404) throw new ApiError(Err.BadRequest, 'No image');
+    return { png: Buffer.from(`png ${chatId}/${msgId}/${size}`), w: size, h: size / 2 };
   }
   async history(chatId: string, older: number | undefined): Promise<HistoryRes> {
     return { m: [[older ? older - 1 : 100, '', `in ${chatId}`, 0, 1]] };
@@ -162,4 +167,18 @@ test('content routes need a signed-in session and validate input', async () => {
   assert.deepEqual((await call(Route.History, { c: '-1001234', o: 50 }, ready)).json, { m: [[49, '', 'in -1001234', 0, 1]] });
   assert.equal((await call(Route.History, { c: 'abc' }, ready)).json.e, Err.BadRequest);
   assert.equal((await call(Route.Chats, { n: 999 }, ready)).json.e, Err.BadRequest);
+});
+
+test('previews: authenticated call returns a one-time path; the PNG is served without headers', async () => {
+  const ready = (await call(Route.SessionResume, { t: sealer.seal('good-session') })).json.sid as string;
+  const res = (await call(Route.Preview, { c: '-100', m: 7, s: 200 }, ready)).json;
+  assert.equal(res.w, 200);
+  assert.equal(res.h, 100);
+  assert.match(res.u as string, /^\/i\/[\w-]{20,}$/);
+  const img = await app.request(res.u as string);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+  assert.equal(await img.text(), 'png -100/7/200');
+  assert.equal((await app.request('/i/not-a-token')).status, 404);
+  assert.equal((await call(Route.Preview, { c: '-100', m: 404 }, ready)).json.e, Err.BadRequest);
 });

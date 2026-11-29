@@ -13,6 +13,7 @@ import {
   type ReplyRef,
 } from '@telegarm/protocol';
 import { ApiError } from './errors.ts';
+import { pickThumbnail, previewSource, renderPreview, type RenderedPreview } from './preview.ts';
 import {
   clean,
   joinLines,
@@ -130,7 +131,7 @@ export function msgRow(m: Message, reply?: ReplyRef): MsgRow {
     m.isOutgoing ? '' : truncate(oneLine(m.sender.displayName), SENDER_MAX),
     truncate(bodyOf(m, true), BODY_MAX),
     Math.floor(m.date.getTime() / 1000),
-    m.isOutgoing ? Flag.Out : 0,
+    (m.isOutgoing ? Flag.Out : 0) | (previewSource(m.media) ? Flag.Image : 0),
   ];
   const reactions = reactionsOf(m);
   if (reactions || reply) row.push(reactions);
@@ -212,6 +213,21 @@ export class ChatBrowser {
     const more = page.length < rows.length || msgs.length === n;
     page.reverse();
     return more && oldest ? { m: page, nx: oldest[0] } : { m: page };
+  }
+
+  /** Dithered PNG of message `msgId`'s image (photo, video thumbnail…), fitted into `size` px. */
+  async preview(chatId: string, msgId: number, size: number): Promise<RenderedPreview> {
+    const peer = await this.#peer(chatId);
+    const [msg] = await this.#client.getMessages(peer, [msgId]);
+    const src = msg ? previewSource(msg.media) : null;
+    const thumb = src ? pickThumbnail(src.thumbnails, size) : null;
+    if (!thumb) throw new ApiError(Err.BadRequest, 'No image');
+    const jpeg = await this.#client.downloadAsBuffer(thumb);
+    try {
+      return renderPreview(jpeg, size);
+    } catch {
+      throw new ApiError(Err.BadRequest, 'Cannot read image');
+    }
   }
 
   /**

@@ -1,4 +1,5 @@
 import Toybox.Application;
+import Toybox.Communications;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.System;
@@ -13,6 +14,10 @@ import Toybox.WatchUi;
 //   chat list ─START─▶ chat (START: log heap) ─BACK─▶ chat list
 //   chat list ─BACK──▶ folder list ─START─▶ chat list, BACK exits
 //   scrolling to the end of the chat list appends canned rows (paging).
+// Image for the action key. The simulator fetches images through a Garmin
+// online service (needs a Connect login), so this must be a public URL.
+const LAB_IMAGE_URL = "http://127.0.0.1:8099/p.png";
+
 class LabApp extends Application.AppBase {
     private var _list as ListView? = null;
     private var _pages as Number = 0;
@@ -124,7 +129,49 @@ class LabApp extends Application.AppBase {
         var timer = new Timer.Timer();
         _poll = timer;
         timer.start(method(:poll), 5000, true);
-        WatchUi.switchToView(view, new LabDelegate(view, method(:closeChat)), WatchUi.SLIDE_IMMEDIATE);
+        showChat();
+    }
+
+    function showChat() as Void {
+        var view = _chat as ChatView;
+        WatchUi.switchToView(view, new LabDelegate(view, method(:showImage), method(:closeChat)), WatchUi.SLIDE_IMMEDIATE);
+    }
+
+    // START on a selected message: the real ImageView with the app's image
+    // request options.
+    private var _image as ImageView? = null;
+
+    function showImage() as Void {
+        var s = System.getSystemStats();
+        System.println("[lab] image: free before=" + s.freeMemory);
+        var view = new ImageView();
+        _image = view;
+        WatchUi.switchToView(view, new ImageDelegate(method(:closeImage)), WatchUi.SLIDE_IMMEDIATE);
+        view.setStatus("Downloading...");
+        Communications.makeImageRequest(LAB_IMAGE_URL, null, {
+            :maxWidth => 208,
+            :maxHeight => 208,
+            :palette => Proto.PREVIEW_PALETTE,
+            :dithering => Communications.IMAGE_DITHERING_NONE
+        }, method(:onImage));
+    }
+
+    function onImage(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void {
+        var view = _image;
+        System.println("[lab] image -> " + code + "; free=" + System.getSystemStats().freeMemory);
+        if (view == null) {
+            return;
+        }
+        if (code == 200 && data != null) {
+            view.setImage(data);
+        } else {
+            view.setError(Api.describe(code));
+        }
+    }
+
+    function closeImage() as Void {
+        _image = null;
+        showChat();
     }
 
     private var _chat as ChatView? = null;
@@ -169,13 +216,13 @@ class LabApp extends Application.AppBase {
 }
 
 class LabDelegate extends ChatDelegate {
-    function initialize(view as ChatView, onBack as Method) {
-        ChatDelegate.initialize(view, method(:noop), method(:report), onBack);
+    function initialize(view as ChatView, onActions as Method, onBack as Method) {
+        ChatDelegate.initialize(view, method(:noop), onActions, onBack);
     }
 
     function noop() as Void {}
 
-    // START on a selected message (the app's action menu): log heap use.
+    // Heap use (for ad-hoc calls while experimenting).
     function report() as Void {
         var s = System.getSystemStats();
         System.println("[lab] used=" + s.usedMemory + " free=" + s.freeMemory + " total=" + s.totalMemory);

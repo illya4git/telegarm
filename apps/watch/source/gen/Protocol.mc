@@ -45,14 +45,19 @@ module Proto {
     const R_FOLDERS = "/f";
     const R_CHATS = "/c";
     const R_HISTORY = "/m";
+    const R_PREVIEW = "/p";
+    const R_IMAGE = "/i";
 
     const FLAG_PINNED = 1;
     const FLAG_MUTED = 2;
     const FLAG_OUT = 1;
+    const FLAG_IMAGE = 2;
 
     const FOLDER_ALL = 0;
     const FOLDER_ARCHIVE = 1;
 
     const MARK_TAG_OPEN = 63728;
     const MARK_TAG_CLOSE = 63729;
+
+    const PREVIEW_PALETTE = [0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0x00FFFF, 0xFF00FF, 0xFFFF00] as Array<Number>;
 }

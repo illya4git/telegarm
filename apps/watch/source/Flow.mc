@@ -1,3 +1,5 @@
+import Toybox.Communications;
+import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.System;
 import Toybox.Timer;
@@ -18,7 +20,8 @@ class Flow {
         STEP_FOLDERS,
         STEP_CHATS,
         STEP_CHAT,
-        STEP_ACTIONS
+        STEP_ACTIONS,
+        STEP_IMAGE
     }
 
     const QR_POLL_MS = 2000;
@@ -405,19 +408,103 @@ class Flow {
         }
     }
 
-    // START on a selected message. No actions yet: the menu is the entry point
-    // for them (reactions, replies, mark as read).
+    // START on a selected message: the actions it supports (read-only so far).
     function showActions() as Void {
         var view = _chatView;
-        if (view == null || view.selectedRow() == null) {
+        var row = view != null ? view.selectedRow() : null;
+        if (row == null) {
             return;
         }
+        var items = [] as Array<Array>;
+        if (((row[4] as Number) & Proto.FLAG_IMAGE) != 0) {
+            items.add(["View image", null, :image]);
+        }
+        if (items.size() == 0) {
+            items.add(["No actions", "for this message", :none]);
+        }
         _step = STEP_ACTIONS;
-        _show(Menus.make("Message", [["No actions yet", "BACK: return", :none]]), new PickDelegate(method(:onActionPick), true));
+        _show(Menus.make("Message", items), new PickDelegate(method(:onActionPick), true));
     }
 
     function onActionPick(id as Object) as Void {
-        showChat(); // :none and :back: back to the selection
+        if (id == :image) {
+            viewImage();
+        } else {
+            showChat(); // :none and :back: back to the selection
+        }
+    }
+
+    // ------------------------------------------------------- image preview
+    //
+    // Two steps: /p renders a dithered PNG on the proxy and returns a one-time
+    // path; Garmin Connect then downloads it as a bitmap (it cannot send our
+    // headers). The palette is pinned so the phone keeps the proxy's pixels.
+
+    // Free heap needed before asking for a preview (a 208 px bitmap ≈ 22 KB).
+    const PREVIEW_MIN_HEAP = 40000;
+    private var _imageView as ImageView? = null;
+
+    function viewImage() as Void {
+        var chat = _chatView;
+        var row = chat != null ? chat.selectedRow() : null;
+        if (row == null) {
+            showChat();
+            return;
+        }
+        var view = new ImageView();
+        _imageView = view;
+        _step = STEP_IMAGE;
+        _show(view, new ImageDelegate(method(:closeImage)));
+        if (System.getSystemStats().freeMemory < PREVIEW_MIN_HEAP) {
+            view.setError("Not enough memory");
+            return;
+        }
+        var size = System.getDeviceSettings().screenWidth;
+        _api.post(Proto.R_PREVIEW, { "c" => _chatId, "m" => row[0], "s" => size }, method(:onPreview));
+    }
+
+    function onPreview(code as Number, data as Dictionary) as Void {
+        var view = _imageView;
+        if (_step != STEP_IMAGE || view == null) {
+            return;
+        }
+        var e = _api.check(code, data);
+        if (e == Proto.ERR_TOKEN) {
+            _signedOut();
+            return;
+        }
+        var u = data.get("u");
+        var w = data.get("w");
+        var h = data.get("h");
+        if (e != Api.OK || !(u instanceof String) || !(w instanceof Number) || !(h instanceof Number)) {
+            view.setError(_api.lastMessage);
+            return;
+        }
+        view.setStatus("Downloading...");
+        Communications.makeImageRequest(Prefs.proxyUrl() + u, null, {
+            :maxWidth => w,
+            :maxHeight => h,
+            :palette => Proto.PREVIEW_PALETTE,
+            :dithering => Communications.IMAGE_DITHERING_NONE
+        }, method(:onImage));
+    }
+
+    function onImage(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void {
+        var view = _imageView;
+        if (_step != STEP_IMAGE || view == null) {
+            return;
+        }
+        System.println("[img] -> " + code);
+        if (code == 200 && data != null) {
+            view.setImage(data);
+        } else {
+            view.setError(code == 404 ? "Expired, try again" : Api.describe(code));
+        }
+    }
+
+    function closeImage() as Void {
+        _imageView = null;
+        showChat(); // the selection is kept
     }
 
     function closeChat() as Void {

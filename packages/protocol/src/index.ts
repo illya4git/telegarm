@@ -69,6 +69,9 @@ export const Route = {
   Folders: '/f',
   Chats: '/c',
   History: '/m',
+  Preview: '/p',
+  /** GET /i/<token>: the PNG made by Preview (no headers: fetched by Garmin Connect). */
+  Image: '/i',
 } as const;
 
 /**
@@ -85,7 +88,17 @@ export const Flag = {
   Pinned: 1, // chat
   Muted: 2, // chat
   Out: 1, // message: sent by me
+  Image: 2, // message: has an image preview (photo, video/GIF thumbnail, link preview…)
 } as const;
+
+/**
+ * Colours of image previews (0xRRGGBB): the Forerunner 55 palette. The proxy
+ * dithers to exactly these; the watch passes them as the image request's
+ * palette so Garmin Connect keeps the pixels as they are.
+ */
+export const PREVIEW_PALETTE = [
+  0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0x00ffff, 0xff00ff, 0xffff00,
+] as const;
 
 /**
  * Invisible markers in rich text (message bodies): text between TagOpen and
@@ -122,7 +135,15 @@ export const HistoryReq = z.object({
   n: z.number().int().min(1).max(30).default(15),
 });
 
+/** Image preview of message `m` in chat `c`, fitted into `s` × `s` pixels. */
+export const PreviewReq = z.object({
+  c: z.string().regex(/^-?\d{1,20}$/),
+  m: z.number().int().positive(),
+  s: z.number().int().min(32).max(480).default(208),
+});
+
 export type ResumeReq = z.infer<typeof ResumeReq>;
+export type PreviewReq = z.infer<typeof PreviewReq>;
 export type ChatsReq = z.infer<typeof ChatsReq>;
 export type HistoryReq = z.infer<typeof HistoryReq>;
 export type QrReq = z.infer<typeof QrReq>;
@@ -217,6 +238,14 @@ export interface HistoryRes {
   m: MsgRow[];
   /** Pass as `o` to load older messages; absent at the start of the chat. */
   nx?: number;
+}
+
+export interface PreviewRes {
+  /** Path of the PNG (`Route.Image` + one-time token), valid for a minute. */
+  u: string;
+  /** Its size in pixels. */
+  w: number;
+  h: number;
 }
 
 export interface ErrorRes {

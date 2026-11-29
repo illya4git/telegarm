@@ -2,6 +2,7 @@ import { MemoryStorage, TelegramClient, type User } from '@mtcute/node';
 import { CodeType, Err, State, type AuthRes, type ChatsRes, type FoldersRes, type HistoryRes } from '@telegarm/protocol';
 import type { Config } from './config.ts';
 import { ChatBrowser } from './content.ts';
+import type { RenderedPreview } from './preview.ts';
 import { ApiError, asRpc, fromTelegram, isRpc } from './errors.ts';
 import { qrMatrix, type QrMatrix } from './qr.ts';
 
@@ -28,6 +29,7 @@ export interface AuthSession {
   folders(): Promise<FoldersRes>;
   chats(f: number, o: number, n: number): Promise<ChatsRes>;
   history(chatId: string, older: number | undefined, n: number): Promise<HistoryRes>;
+  preview(chatId: string, msgId: number, size: number): Promise<RenderedPreview>;
   logOut(): Promise<void>;
   destroy(): Promise<void>;
 }
@@ -271,6 +273,16 @@ export class TgSession implements AuthSession {
     this.#browser ??= new ChatBrowser(this.client);
     try {
       return await this.#browser.history(chatId, older, n);
+    } catch (e) {
+      throw fromTelegram(e);
+    }
+  }
+
+  async preview(chatId: string, msgId: number, size: number): Promise<RenderedPreview> {
+    this.#assert(State.Ready);
+    this.#browser ??= new ChatBrowser(this.client);
+    try {
+      return await this.#browser.preview(chatId, msgId, size);
     } catch (e) {
       throw fromTelegram(e);
     }
