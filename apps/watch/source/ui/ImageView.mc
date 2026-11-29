@@ -78,6 +78,10 @@ class ImageView extends WatchUi.View {
         _w = w;
         _h = h;
         _mT0 = System.getTimer();
+        // System.getTimer() counts from power-on and wraps after ~24.8 days, so it
+        // can be negative: only differences are meaningful (an initial 0 was
+        // never "500 ms ago", which stopped all progressive redraws).
+        _lastRedraw = _mT0 - REDRAW_MS;
     }
 
     function addPage(text as String) as Void {
@@ -149,6 +153,12 @@ class ImageView extends WatchUi.View {
                 var col = val(page[i + 1]);
                 var n = val(page[i + 2]);
                 i += 3;
+                if (c >= Proto.IMG_COLOURS) { // fill run: n solid glyph columns
+                    c -= Proto.IMG_COLOURS;
+                    dc.setColor(palette[c], palette[c]);
+                    dc.fillRectangle(col * g, y, n * g, 1);
+                    continue;
+                }
                 var glyphs = StringUtil.convertEncodedString(page.slice(i, i + n), toText) as String;
                 i += n;
                 dc.setColor(palette[c], Graphics.COLOR_TRANSPARENT);

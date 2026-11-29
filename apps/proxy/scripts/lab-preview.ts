@@ -7,12 +7,12 @@
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { PAGE_BYTES, Route } from '@telegarm/protocol';
+import { PREVIEW_PAGE_BYTES, Route } from '@telegarm/protocol';
 import { encodeRows, pageRows, renderPreview } from '../src/preview.ts';
 
 const file = process.argv[2];
 if (!file) throw new Error('usage: lab-preview.ts <photo.jpg>');
-const pages = pageRows(encodeRows(renderPreview(readFileSync(file), 208).idx, 208), PAGE_BYTES - 100);
+const pages = pageRows(encodeRows(renderPreview(readFileSync(file), 208).idx, 208), PREVIEW_PAGE_BYTES - 100);
 const page = (o: number) => (o + 1 < pages.length ? { d: pages[o]!, nx: o + 1 } : { d: pages[o]! });
 
 createServer((req, res) => {

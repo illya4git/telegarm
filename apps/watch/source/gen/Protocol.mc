@@ -63,6 +63,7 @@ module Proto {
     const IMG_SKIP = 92;
     const IMG_GLYPH_WIDTH = 6;
     const IMG_GLYPHS = 64;
+    const IMG_COLOURS = 8;
 
     const PREVIEW_PALETTE = [0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0x00FFFF, 0xFF00FF, 0xFFFF00] as Array<Number>;
 }

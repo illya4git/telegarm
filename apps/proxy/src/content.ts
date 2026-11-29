@@ -3,7 +3,9 @@ import {
   Err,
   Flag,
   Folder,
+  ImageCode,
   PAGE_BYTES,
+  PREVIEW_PAGE_BYTES,
   type ChatRow,
   type ChatsRes,
   type FolderRow,
@@ -40,8 +42,6 @@ const REPLY_NAME_MAX = 20;
 const BODY_MAX = 500;
 /** Room for the envelope (`{"c":…,"nx":123}`). */
 const BUDGET = PAGE_BYTES - 32;
-/** Preview image text per response (ASCII: one byte per character; whole rows). */
-const PREVIEW_PAGE = PAGE_BYTES - 100;
 const ALL_TITLE = 'All chats';
 const ARCHIVE_TITLE = 'Archive';
 
@@ -142,6 +142,26 @@ export function msgRow(m: Message, reply?: ReplyRef): MsgRow {
   if (reactions || reply) row.push(reactions);
   if (reply) row.push(reply);
   return row;
+}
+
+/**
+ * TEMPORARY: sizes of encoding variants for real photos (numbers only), to
+ * choose one. chars = data, runs = drawText/fill calls on the watch.
+ */
+function logVariants(idx: Uint8Array, size: number, rows: string[]): void {
+  const stat = (r: string[]) => {
+    const text = r.join('');
+    let runs = 0;
+    for (const row of r) {
+      const k = row.charCodeAt(1); // the row's run count symbol
+      runs += k - ImageCode.First - (k > ImageCode.Skip ? 1 : 0);
+    }
+    return `${text.length}c/${runs}r`;
+  };
+  console.log(
+    `preview variants: base=${stat(rows)} split=${stat(encodeRows(idx, size, { split: true }))}` +
+      ` fills=${stat(encodeRows(idx, size, { fills: true }))} both=${stat(encodeRows(idx, size, { split: true, fills: true }))}`,
+  );
 }
 
 /** Page `o` of a preview, with the next page number if there is one. */
@@ -246,7 +266,9 @@ export class ChatBrowser {
       throw new ApiError(Err.BadRequest, 'Cannot read image');
     }
     const key = newSessionId();
-    const pages = pageRows(encodeRows(img.idx, size), PREVIEW_PAGE);
+    const rows = encodeRows(img.idx, size);
+    logVariants(img.idx, size, rows);
+    const pages = pageRows(rows, PREVIEW_PAGE_BYTES - 100);
     this.#preview = { key, pages };
     return { k: key, w: img.w, h: img.h, ...page(pages, 0) };
   }

@@ -473,7 +473,7 @@ class Flow {
         var size = System.getDeviceSettings().screenWidth;
         _mStart = System.getTimer();
         _mReq = _mStart;
-        System.println("[img] start, free=" + System.getSystemStats().freeMemory);
+        System.println("[img] start, free=" + System.getSystemStats().freeMemory + " timer=" + _mStart);
         _api.post(Proto.R_PREVIEW, { "c" => _chatId, "m" => row[0], "s" => size }, method(:onPreview));
     }
 

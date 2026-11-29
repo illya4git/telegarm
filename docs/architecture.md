@@ -232,8 +232,10 @@ carry `Flag.Image`; the action menu then offers "View image".
   per-pixel decoding took about a minute per image). Each row is a background
   colour, then per further colour a start column and a run of 6-pixel pattern
   glyphs. Pixels outside the round screen are not sent. A 208 px photo is
-  12–18k characters, 4–6 pages of 3.4 KB, each holding whole rows; `/p`
-  returns the first page and a key, `/pp` the rest by page number.
+  ~37k characters (real photos), in pages of up to 6.5 KB (`PREVIEW_PAGE_BYTES`;
+  each request costs ~1 s plus ~0.65 s per 1000 characters over Bluetooth),
+  each holding whole rows; `/p` returns the first page and a key, `/pp` the
+  rest by page number. A run colour of 8+ is a fill run (solid stretch).
 - **Watch** (`ImageView`): an 8-colour `BufferedBitmap` (~30 KB at 208 px).
   Per row: one `fillRectangle` with the background, then one `drawText` per
   further colour with the generated `pixels` font (`tools/pixel-font.ts`: 64

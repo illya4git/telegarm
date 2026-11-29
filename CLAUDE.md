@@ -81,6 +81,9 @@ replaces whatever was running there.
   per loop step with a draw call): replace per-pixel loops with native calls
   (fonts, fills) and measure on the device (`System.println` goes to
   `GARMIN/APPS/LOGS/<APP>.TXT` if that file exists).
+- `System.getTimer()` counts milliseconds from power-on and wraps after ~24.8
+  days, so it can be negative on a watch that has been on for weeks: only
+  compare differences, never against an initial 0.
 - System fonts and `Menu2` cannot draw Private Use Area glyphs or colours:
   anything shown in a menu must be plain text from the proxy.
 - A `Menu2` with a String title uses a huge font; use `MenuTitle`.
