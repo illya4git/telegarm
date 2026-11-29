@@ -219,14 +219,19 @@ folders, Archive, "Account" → Log out); BACK there exits.
 
 ### Image previews
 
-Messages with a photo, a video/GIF/file thumbnail or a link-preview image
-carry `Flag.Image`; the action menu then offers "View image".
+Messages with a photo, a video/GIF/round-video/file thumbnail, a sticker or a
+link-preview image carry `Flag.Image`; the action menu then offers "View
+image".
 
-- **Proxy** (`preview.ts`): picks the smallest JPEG thumbnail covering the
-  screen (`jpeg-js` decodes it), scales it to cover the `s` × `s` square
-  and centre-crops it, stretches contrast and boosts saturation a little,
-  dithers to `PREVIEW_PALETTE` (the FR55's 8 colours; serpentine
-  Floyd–Steinberg) and blacks out everything outside the round screen.
+- **Proxy** (`preview.ts`): picks the smallest thumbnail covering the screen
+  (static stickers: the 512 px sticker itself; animated/video stickers only
+  if Telegram gives them a thumbnail). Decodes JPEG (`jpeg-js`) or WebP
+  (`@cwasm/webp`, libwebp as WebAssembly; transparency onto black). Places
+  it by fit: `cover` (photos, videos) fills the `s` × `s` square and
+  centre-crops, `contain` (stickers) shows it whole at 80 % of the width on
+  black. Then stretches contrast and boosts saturation a little, dithers to
+  `PREVIEW_PALETTE` (the FR55's 8 colours; serpentine Floyd–Steinberg) and
+  blacks out everything outside the round screen.
 - **Transport:** `ImageCode` rows in the normal JSON channel, made so the
   watch does no per-pixel work (the FR55 needs ~1 ms per interpreted step;
   per-pixel decoding took about a minute per image). Each row is a background

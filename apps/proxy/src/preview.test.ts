@@ -2,7 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ImageCode, PREVIEW_PALETTE } from '@telegarm/protocol';
 import jpeg from 'jpeg-js';
-import { circleSpan, decodeRows, dither, encodeRows, pageRows, pickThumbnail, renderPreview } from './preview.ts';
+import {
+  circleSpan,
+  decodeImage,
+  decodeRows,
+  dither,
+  encodeRows,
+  pageRows,
+  pickThumbnail,
+  previewSource,
+  renderPreview,
+} from './preview.ts';
 
 /** A w × h JPEG filled by `px(x, y)` → [r, g, b]. */
 function makeJpeg(w: number, h: number, px: (x: number, y: number) => [number, number, number]): Uint8Array {
@@ -77,6 +87,44 @@ test('image rows: a flat row is just its background; pages hold whole rows', () 
   assert.ok(rows.every((r) => r.length === 2)); // background + "no runs"
   assert.deepEqual(pageRows(['aaaa', 'bbb', 'cc', 'dddddd'], 7), ['aaaabbb', 'cc', 'dddddd']);
   assert.deepEqual(pageRows(['aaaa', 'bbb', 'cc', 'ddddd'], 7), ['aaaabbb', 'ccddddd']); // exactly full
+});
+
+/** 40 × 20 WebP: left half opaque red, right half fully transparent. */
+const WEBP_HALF_RED = Buffer.from(
+  'UklGRgoCAABXRUJQVlA4WAoAAAAwAAAAJwAAEwAASUNDUMgBAAAAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADZWUDhMGwAAAC8nwAQQDxDzH/MfDIJsmxrcn3YCB4jof9R4BwA=',
+  'base64',
+);
+
+test('WebP decodes with transparency composited onto black', () => {
+  const img = decodeImage(WEBP_HALF_RED);
+  assert.equal(img.width, 40);
+  assert.equal(img.height, 20);
+  assert.deepEqual([...img.rgb.subarray(0, 3)], [255, 0, 0]); // opaque red
+  assert.deepEqual([...img.rgb.subarray(39 * 3, 39 * 3 + 3)], [0, 0, 0]); // transparent → black
+  assert.throws(() => decodeImage(Buffer.from('not an image')));
+});
+
+test('contain (stickers): the whole image, centred on black with a margin', () => {
+  const { idx } = renderPreview(WEBP_HALF_RED, 100, 'contain');
+  const at = (x: number, y: number) => idx[y * 100 + x];
+  // 40 × 20 scaled to 80 px wide: x 10..89, y 30..69; red on its left half.
+  assert.equal(at(30, 50), RED); // inside the red half
+  assert.equal(at(70, 50), BLACK); // transparent half
+  assert.equal(at(50, 20), BLACK); // above the image
+  assert.equal(at(5, 50), BLACK); // left margin: the sticker is not cropped
+  assert.equal(at(11, 50), RED);
+});
+
+test('preview sources: stickers contain (static: the file itself), photos and videos cover', () => {
+  const thumb = { type: 'm', width: 128, height: 128, isVideo: false };
+  const src = (media: unknown) => previewSource(media as Parameters<typeof previewSource>[0]);
+  const staticSticker = { type: 'sticker', sourceType: 'static', thumbnails: [] };
+  assert.deepEqual(src(staticSticker), { thumbs: [], file: staticSticker, fit: 'contain' });
+  assert.equal(src({ type: 'sticker', sourceType: 'animated', thumbnails: [thumb] })?.fit, 'contain');
+  assert.equal(src({ type: 'sticker', sourceType: 'video', thumbnails: [] }), null); // no thumbnail: no preview
+  assert.equal(src({ type: 'video', thumbnails: [thumb] })?.fit, 'cover');
+  assert.equal(src({ type: 'photo', thumbnails: [thumb] })?.fit, 'cover');
+  assert.equal(src({ type: 'voice' }), null);
 });
 
 test('thumbnail choice: smallest covering the size, else the largest; strips and video sizes skipped', () => {

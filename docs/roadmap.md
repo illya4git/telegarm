@@ -31,9 +31,10 @@ watch app is sideloaded on a Forerunner 55.
 - Reactions under each message as pills (counts, own reactions filled).
 - Message selection (START, UP/DOWN, START = action menu) and automatic
   refresh of the open chat every 10 s.
-- Image previews from the action menu: photos, video/GIF thumbnails and
-  link previews, dithered to the 8-colour screen on the proxy, filling the
-  round screen, sent over the JSON channel (no third party sees them).
+- Image previews from the action menu: photos, video/GIF thumbnails,
+  stickers (whole, on black) and link previews, dithered to the 8-colour
+  screen on the proxy, sent over the JSON channel (no third party sees
+  them), drawn progressively.
 - Replies: one-line quote of the original (sender + excerpt) above the body.
 - Chat view stays within the watchdog and heap limits (chunked wrapping,
   visible-only drawing, free-heap guard).

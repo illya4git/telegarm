@@ -1,42 +1,64 @@
 /**
- * Image previews for the watch: a JPEG thumbnail of a message's media is
- * scaled to fill the (round) screen, dithered to the device palette (the
- * watch cannot show anything else) and encoded as rows of glyph runs (ImageCode)
- * that travels through the normal JSON channel, so no third party (e.g. Garmin
- * Connect's image service) ever sees it.
+ * Image previews for the watch: an image of a message's media (a photo, a
+ * video/GIF/file thumbnail, a sticker) is scaled to the (round) screen,
+ * dithered to the device palette (the watch cannot show anything else) and
+ * encoded as rows of glyph runs (ImageCode) that travel through the normal
+ * JSON channel, so no third party (e.g. Garmin Connect's image service) ever
+ * sees it.
  */
-import type { Message, Thumbnail } from '@mtcute/node';
+import { createRequire } from 'node:module';
+import type { FileLocation, Message, Thumbnail } from '@mtcute/node';
 import { ImageCode, PREVIEW_PALETTE } from '@telegarm/protocol';
 import jpeg from 'jpeg-js';
 
-/** Something with JPEG thumbnails: a photo or a document (video, GIF, file…). */
-export interface ThumbSource {
-  readonly thumbnails: ReadonlyArray<Thumbnail>;
+// libwebp compiled to WebAssembly (no native build); CommonJS, loaded once.
+const webp = createRequire(import.meta.url)('@cwasm/webp') as {
+  decode(data: Uint8Array): { width: number; height: number; data: Uint8ClampedArray };
+};
+
+/**
+ * How an image is placed on the square screen: `cover` fills it and crops
+ * (photos, videos), `contain` shows it whole and centred on black (stickers).
+ */
+export type Fit = 'cover' | 'contain';
+
+/** Where a message's preview comes from. */
+export interface PreviewSource {
+  /** Thumbnails to choose from (JPEG, or WebP for stickers). */
+  readonly thumbs: ReadonlyArray<Thumbnail>;
+  /** Download this instead of a thumbnail (static stickers: the 512 px WebP itself). */
+  readonly file?: FileLocation;
+  readonly fit: Fit;
 }
 
 /**
- * The part of a message's media that has a previewable image, or null.
- * Stickers are left out (their thumbnails are WebP).
+ * The previewable image of a message's media, or null. Animated (TGS) and
+ * video (WebM) stickers only have one if Telegram gives them a thumbnail.
  */
-export function previewSource(media: Message['media']): ThumbSource | null {
+export function previewSource(media: Message['media']): PreviewSource | null {
   if (!media) return null;
   switch (media.type) {
     case 'photo':
-      return media;
-    case 'video':
+      return { thumbs: media.thumbnails, fit: 'cover' };
+    case 'video': // also GIFs and round video messages
     case 'document':
-      return usable(media.thumbnails).length > 0 ? media : null;
+      return usable(media.thumbnails).length > 0 ? { thumbs: media.thumbnails, fit: 'cover' } : null;
+    case 'sticker':
+      if (media.sourceType === 'static') return { thumbs: [], file: media, fit: 'contain' };
+      return usable(media.thumbnails).length > 0 ? { thumbs: media.thumbnails, fit: 'contain' } : null;
     case 'webpage': {
       const p = media.preview;
-      if (p.photo) return p.photo;
-      return p.document && usable(p.document.thumbnails).length > 0 ? p.document : null;
+      if (p.photo) return { thumbs: p.photo.thumbnails, fit: 'cover' };
+      return p.document && usable(p.document.thumbnails).length > 0
+        ? { thumbs: p.document.thumbnails, fit: 'cover' }
+        : null;
     }
     default:
       return null;
   }
 }
 
-/** Real JPEG sizes only: no inline strips, outlines, video or markup "thumbnails". */
+/** Real image sizes only: no inline strips, outlines, video or markup "thumbnails". */
 interface SizedThumb {
   readonly width: number;
   readonly height: number;
@@ -59,24 +81,46 @@ export interface RenderedPreview {
   h: number;
 }
 
+/** A sticker (`contain`) spans this share of the screen width: the round edge must not clip it. */
+const CONTAIN = 0.8;
+
 /**
- * JPEG → `size` × `size` palette indices: scaled to cover the square and
- * centre-cropped, everything outside the inscribed circle (the round screen)
- * black.
+ * JPEG or WebP → `size` × `size` palette indices, placed by `fit`;
+ * everything outside the inscribed circle (the round screen) black.
  */
-export function renderPreview(jpegData: Uint8Array, size: number): RenderedPreview {
-  const img = jpeg.decode(jpegData, {
-    useTArray: true,
-    formatAsRGBA: false,
-    maxResolutionInMP: 12,
-    maxMemoryUsageInMB: 64,
-  });
-  const side = Math.min(img.width, img.height); // source square that covers the screen
-  const rgb = resize(img.data, img.width, img.height, (img.width - side) / 2, (img.height - side) / 2, side, size);
+export function renderPreview(data: Uint8Array, size: number, fit: Fit = 'cover'): RenderedPreview {
+  const img = decodeImage(data);
+  // The source square that maps onto the screen: inside the image (cover), or
+  // larger than it so the image sits in the middle on black (contain).
+  const side =
+    fit === 'cover' ? Math.min(img.width, img.height) : Math.max(img.width, img.height) * size / Math.round(size * CONTAIN);
+  const rgb = resize(img.rgb, img.width, img.height, (img.width - side) / 2, (img.height - side) / 2, side, size);
   enhance(rgb);
   const idx = dither(rgb, size, size, PREVIEW_PALETTE);
   maskCircle(idx, size, PREVIEW_PALETTE.indexOf(0x000000));
   return { idx, w: size, h: size };
+}
+
+/** Packed RGB of a JPEG or a WebP (transparency composited onto black). */
+export function decodeImage(data: Uint8Array): { width: number; height: number; rgb: Uint8Array } {
+  if (data[0] === 0xff && data[1] === 0xd8) {
+    const img = jpeg.decode(data, { useTArray: true, formatAsRGBA: false, maxResolutionInMP: 12, maxMemoryUsageInMB: 64 });
+    return { width: img.width, height: img.height, rgb: img.data };
+  }
+  const tag = (o: number) => String.fromCharCode(...data.subarray(o, o + 4));
+  if (tag(0) === 'RIFF' && tag(8) === 'WEBP') {
+    const img = webp.decode(data);
+    const n = img.width * img.height;
+    const rgb = new Uint8Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const a = img.data[i * 4 + 3]!;
+      rgb[i * 3] = (img.data[i * 4]! * a) / 255;
+      rgb[i * 3 + 1] = (img.data[i * 4 + 1]! * a) / 255;
+      rgb[i * 3 + 2] = (img.data[i * 4 + 2]! * a) / 255;
+    }
+    return { width: img.width, height: img.height, rgb };
+  }
+  throw new Error('Unsupported image format');
 }
 
 /** Columns [left, right) of row y inside the circle inscribed in the size × size square. */
@@ -98,7 +142,8 @@ function maskCircle(idx: Uint8Array, size: number, fill: number): void {
 
 /**
  * Area-average resampling (box filter) of the square `side` × `side` at
- * (cx, cy) of packed RGB (sw × sh) to size × size floats.
+ * (cx, cy) of packed RGB (sw × sh) to size × size floats. Parts of the square
+ * outside the image count as black.
  */
 export function resize(src: Uint8Array, sw: number, sh: number, cx: number, cy: number, side: number, size: number): Float32Array {
   const out = new Float32Array(size * size * 3);
@@ -114,7 +159,6 @@ export function resize(src: Uint8Array, sw: number, sh: number, cx: number, cy: 
       let r = 0;
       let g = 0;
       let b = 0;
-      let total = 0;
       for (let sy = Math.max(0, Math.floor(y0)); sy < Math.min(sh, Math.ceil(y1)); sy++) {
         const wy = Math.min(y1, sy + 1) - Math.max(y0, sy);
         for (let sx = Math.max(0, Math.floor(x0)); sx < Math.min(sw, Math.ceil(x1)); sx++) {
@@ -123,13 +167,13 @@ export function resize(src: Uint8Array, sw: number, sh: number, cx: number, cy: 
           r += src[i]! * wgt;
           g += src[i + 1]! * wgt;
           b += src[i + 2]! * wgt;
-          total += wgt;
         }
       }
       const o = (y * w + x) * 3;
-      out[o] = r / total;
-      out[o + 1] = g / total;
-      out[o + 2] = b / total;
+      const area = f * f;
+      out[o] = r / area;
+      out[o + 1] = g / area;
+      out[o + 2] = b / area;
     }
   }
   return out;

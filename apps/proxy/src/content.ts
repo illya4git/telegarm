@@ -229,18 +229,18 @@ export class ChatBrowser {
 
   /**
    * Dithered `size` × `size` preview of message `msgId`'s image (photo,
-   * video thumbnail…): the first page of its image rows plus the key for the rest.
+   * video/GIF thumbnail, sticker…): the first page of its image rows plus the key for the rest.
    */
   async preview(chatId: string, msgId: number, size: number): Promise<PreviewRes> {
     const peer = await this.#peer(chatId);
     const [msg] = await this.#client.getMessages(peer, [msgId]);
     const src = msg ? previewSource(msg.media) : null;
-    const thumb = src ? pickThumbnail(src.thumbnails, size) : null;
-    if (!thumb) throw new ApiError(Err.BadRequest, 'No image');
-    const jpeg = await this.#client.downloadAsBuffer(thumb);
+    const location = src ? (src.file ?? pickThumbnail(src.thumbs, size)) : null;
+    if (!src || !location) throw new ApiError(Err.BadRequest, 'No image');
+    const data = await this.#client.downloadAsBuffer(location);
     let img;
     try {
-      img = renderPreview(jpeg, size);
+      img = renderPreview(data, size, src.fit);
     } catch {
       throw new ApiError(Err.BadRequest, 'Cannot read image');
     }

@@ -10,6 +10,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@cwasm/webp": "^0.1.5",
     "@hono/node-server": "^2.1.11",
     "@mtcute/node": "^0.32.8",
     "@telegarm/protocol": "workspace:*",
