@@ -123,8 +123,12 @@ export const ImageCode = {
   Colours: 8,
 } as const;
 
-/** Preview pages are bigger than other responses: round trips cost ~1 s each. */
-export const PREVIEW_PAGE_BYTES = 6500;
+/**
+ * Preview pages are bigger than other responses: a request costs ~2.5–3 s over
+ * Bluetooth almost regardless of size. Bounded by the watch heap: ~33 KB free
+ * while a preview loads, and a page can be drawn while the next one arrives.
+ */
+export const PREVIEW_PAGE_BYTES = 8000;
 
 /**
  * Invisible markers in rich text (message bodies): text between TagOpen and

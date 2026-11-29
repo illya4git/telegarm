@@ -237,8 +237,12 @@ export interface RowOptions {
   /** Send stretches of at least FILL_MIN full glyphs as one fill run. */
   fills?: boolean;
 }
-/** A new run costs 3 symbols, so shorter stretches are cheaper left inside a run. */
-const GAP_MIN = 4;
+/**
+ * Splitting saves the empty glyphs (characters, ~0.23 ms each to draw) but a
+ * new run costs 3 characters and ~1.6 ms per drawText (FR55 measurements), so
+ * only stretches of 6+ empty glyphs are worth it.
+ */
+const GAP_MIN = 6;
 const FILL_MIN = 4;
 const FULL = (1 << G) - 1;
 

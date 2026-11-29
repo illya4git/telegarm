@@ -159,7 +159,7 @@ function logVariants(idx: Uint8Array, size: number, rows: string[]): void {
     return `${text.length}c/${runs}r`;
   };
   console.log(
-    `preview variants: base=${stat(rows)} split=${stat(encodeRows(idx, size, { split: true }))}` +
+    `preview variants: sent(split)=${stat(rows)} base=${stat(encodeRows(idx, size))}` +
       ` fills=${stat(encodeRows(idx, size, { fills: true }))} both=${stat(encodeRows(idx, size, { split: true, fills: true }))}`,
   );
 }
@@ -266,7 +266,7 @@ export class ChatBrowser {
       throw new ApiError(Err.BadRequest, 'Cannot read image');
     }
     const key = newSessionId();
-    const rows = encodeRows(img.idx, size);
+    const rows = encodeRows(img.idx, size, { split: true });
     logVariants(img.idx, size, rows);
     const pages = pageRows(rows, PREVIEW_PAGE_BYTES - 100);
     this.#preview = { key, pages };
