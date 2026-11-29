@@ -69,10 +69,13 @@ should only use resources while on screen.
   `emoji-map.json`, but nothing checks it. Regenerating the fonts (`pnpm
   emoji`) without bumping `PROTOCOL_VERSION` would make an old watch show
   wrong emoji. Consider a map hash in the protocol version check.
-- **No real-device memory figures:** heap numbers come from the simulator;
-  measure peak usage on the FR55 (long chats, many emoji pages).
-- **Debug output:** `Api.mc` prints one `[api]` line per response (no
-  secrets). Fine for sideloading; consider gating it for release builds.
+- **Few real-device memory figures:** the app has ~63 KB free when an image
+  preview starts and ~33 KB while it loads (FR55); other heap numbers come
+  from the simulator (long chats, many emoji pages are unmeasured).
+- **Debug output:** `Api.mc` prints one `[api]` line per response (path,
+  status, error code; never content or secrets). On a sideloaded app it goes
+  to `GARMIN/APPS/LOGS/TELEGARM.TXT` only if that file exists. Consider
+  gating it for release builds.
 - **Chat list limits:** 80 chats per folder (heap), first page reloaded on
   every return from a chat (fresh unread counts, one request each time). A
   small folder in a big account costs several requests on first open (the
@@ -81,6 +84,12 @@ should only use resources while on screen.
   as `*` (drawn with the system font); could use `Rich` like titles.
 - **Polling cost:** one `/m` request every 10 s while a chat is open (the
   chat list does not poll); tune `POLL_MS` if battery suffers.
+- **Image preview speed:** limited by Bluetooth throughput (~1.2–2 KB/s
+  through the phone): a busy photo takes ~24–33 s, a simple one ~10–14 s.
+  Less data would need lower quality (e.g. calmer dithering with fewer
+  colours per area, or 2-pixel-wide cells); kept at full quality for now.
+- **Animated/video stickers** without a Telegram thumbnail get no preview
+  (rendering a TGS/WebM frame on the proxy would need a Lottie/video decoder).
 - **No automated watch tests;** the `emoji-lab` app is built by hand (see
   `CLAUDE.md`).
 - **Emoji glyph quality:** some detailed emoji become solid blobs at 1 bit

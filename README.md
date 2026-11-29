@@ -13,8 +13,10 @@ everything into tiny, pre-formatted JSON.
 └─────────────────┘       └─────────────────┘       └─────────────────┘       └──────────┘
 ```
 
-**Status:** login (QR, phone + code, 2FA), chat list and reading chats with
-emoji work on the real watch; sending is next. See
+**Status:** on the real watch: login (QR, phone + code, 2FA), folders and
+an own chat list, reading chats with emoji, reactions and replies, automatic
+refresh, message selection, and dithered image previews (photos, video/GIF
+thumbnails, stickers) from the message action menu. Sending is next. See
 [docs/roadmap.md](docs/roadmap.md).
 
 | Doc | For |
@@ -31,7 +33,7 @@ emoji work on the real watch; sending is next. See
 | `apps/watch` | Connect IQ watch app (Monkey C) |
 | `apps/emoji-lab` | Dev app rendering the real chat view with canned data |
 | `packages/protocol` | Wire protocol shared by both sides; generates `Protocol.mc` |
-| `tools` | Connect IQ build wrapper, emoji font generator, key generation |
+| `tools` | Connect IQ build wrapper, emoji and image-preview font generators, key generation |
 
 ## Setup
 
