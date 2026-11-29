@@ -1,8 +1,7 @@
 import { MemoryStorage, TelegramClient, type User } from '@mtcute/node';
-import { CodeType, Err, State, type AuthRes, type ChatsRes, type FoldersRes, type HistoryRes } from '@telegarm/protocol';
+import { CodeType, Err, State, type AuthRes, type ChatsRes, type FoldersRes, type HistoryRes, type PreviewPageRes, type PreviewRes } from '@telegarm/protocol';
 import type { Config } from './config.ts';
 import { ChatBrowser } from './content.ts';
-import type { RenderedPreview } from './preview.ts';
 import { ApiError, asRpc, fromTelegram, isRpc } from './errors.ts';
 import { qrMatrix, type QrMatrix } from './qr.ts';
 
@@ -29,7 +28,8 @@ export interface AuthSession {
   folders(): Promise<FoldersRes>;
   chats(f: number, o: number, n: number): Promise<ChatsRes>;
   history(chatId: string, older: number | undefined, n: number): Promise<HistoryRes>;
-  preview(chatId: string, msgId: number, size: number): Promise<RenderedPreview>;
+  preview(chatId: string, msgId: number, size: number): Promise<PreviewRes>;
+  previewPage(key: string, o: number): PreviewPageRes;
   logOut(): Promise<void>;
   destroy(): Promise<void>;
 }
@@ -278,7 +278,7 @@ export class TgSession implements AuthSession {
     }
   }
 
-  async preview(chatId: string, msgId: number, size: number): Promise<RenderedPreview> {
+  async preview(chatId: string, msgId: number, size: number): Promise<PreviewRes> {
     this.#assert(State.Ready);
     this.#browser ??= new ChatBrowser(this.client);
     try {
@@ -286,6 +286,12 @@ export class TgSession implements AuthSession {
     } catch (e) {
       throw fromTelegram(e);
     }
+  }
+
+  previewPage(key: string, o: number): PreviewPageRes {
+    this.#assert(State.Ready);
+    if (!this.#browser) throw new ApiError(Err.BadRequest, 'Preview expired');
+    return this.#browser.previewPage(key, o);
   }
 
   #assert(...allowed: State[]): void {

@@ -70,6 +70,8 @@ Conventions:
 | `/f` | – | `{f: FolderRow[]}` All chats, the user's folders, Archive |
 | `/c` | `{f, o, n}` folder, offset, count | `{c: ChatRow[], nx?, fi?, t?}` (first page: folder id + title) |
 | `/m` | `{c, o?, n}` chat id, older-than id | `{m: MsgRow[] oldest→newest, nx?}` |
+| `/p` | `{c, m, s}` chat, message id, size | `{k, w, h, d, nx?}` first page of an image preview |
+| `/pp` | `{k, o}` preview key, offset | `{d, nx?}` further pixel text |
 
 Breaking changes: bump `PROTOCOL_VERSION`.
 
@@ -113,6 +115,7 @@ CodeWait → [PasswordWait] → Ready`):
 | `sessions.ts` | In-memory session map, idle sweep, LRU eviction. |
 | `telegram.ts` | `TgSession`: one mtcute client + the auth state machine; delegates content calls. `AuthSession` interface lets tests use a fake. |
 | `content.ts` | `ChatBrowser`: folders, the chat list of one folder at a time (cached dialog iterator per session) and history, rows squeezed into the byte budget. |
+| `preview.ts` | Image previews: thumbnail choice, scaling, dithering to the watch palette, pixel text encoding. |
 | `text.ts` | Everything about turning Telegram content into watch text: emoji codes, tag markers, media tags (`[photo]`, `[voice 0:12]`…), truncation, invisible-char cleanup. |
 | `crypto.ts` | Token sealing, constant-time client-key check, session ids. |
 | `errors.ts` | `ApiError` and Telegram RPC error mapping (`RpcError` is matched structurally; mtcute does not export it from the package root). |
@@ -161,6 +164,7 @@ meanwhile falls back to All, and the first page tells the watch (`fi`).
 | `ui/EntryView.mc` | Old-phone style text entry (UP/DOWN cycle a slot that starts empty, START keeps it / submits on empty, hold UP switches abc/ABC/123/#+=/абв/АБВ). |
 | `ui/ListView.mc` | Chat and folder lists (see below). |
 | `ui/ChatView.mc` | Scrollable chat history (see below). |
+| `ui/ImageView.mc` | Image preview: decodes pixel pages into an off-screen bitmap. |
 | `ui/Rich.mc` | Measuring and drawing rich text: text runs, emoji from font pages, tag colour. |
 | `ui/Ui.mc` | Colours, word wrapping, fitting, time formatting. |
 | `gen/Protocol.mc`, `gen/EmojiFonts.mc` | Generated; do not edit. |
@@ -213,6 +217,32 @@ folders, Archive, "Account" → Log out); BACK there exits.
   per redraw continued by a 50 ms timer, layout is per message (not per line),
   and drawing touches only visible lines.
 
+### Image previews
+
+Messages with a photo, a video/GIF/file thumbnail or a link-preview image
+carry `Flag.Image`; the action menu then offers "View image".
+
+- **Proxy** (`preview.ts`): picks the smallest JPEG thumbnail covering the
+  screen (`jpeg-js` decodes it), scales it to cover the `s` × `s` square
+  and centre-crops it, stretches contrast and boosts saturation a little,
+  dithers to `PREVIEW_PALETTE` (the FR55's 8 colours; serpentine
+  Floyd–Steinberg) and blacks out everything outside the round screen.
+- **Transport:** `PixelCode` text in the normal JSON channel: two pixels per
+  printable ASCII character, run-length codes for repeats, about 14 000
+  characters (5 pages of 3.4 KB) for a 208 px photo. `/p` returns the first
+  page and a key, `/pp` the rest; the session keeps only its latest preview.
+- **Watch** (`ImageView`): an 8-colour `BufferedBitmap` (~30 KB at 208 px),
+  filled a slice per 50 ms tick by drawing non-black colour runs (watchdog:
+  at most 500 steps or 30 ms per tick, a same-colour stretch is one step;
+  more tripped it on the device);
+  at most one page is fetched ahead (`Flow.previewNeed`), so the image fills
+  in from the top while the next page downloads. Before starting, the chat's
+  emoji fonts are freed and, if still short of 48 KB, the chat list rows.
+- **Why not `makeImageRequest`:** Garmin Connect has images downloaded and
+  converted by Garmin's servers (seen in the proxy log: a Java client on a
+  Garmin network fetched the URL), which would show private photos to Garmin;
+  it also dropped our colours.
+
 ### Emoji
 
 1,927 emoji (all fully-qualified, skin tones folded) rendered from monochrome
@@ -233,6 +263,7 @@ emoji would cost 56 KB; all including skin tones 115 KB).
 | Chat view, 6 short messages, emoji from 7 pages | ~47 KB used |
 | Emoji lab: chat view (14 messages) over a 7-row chat list | ~71 KB used |
 | Chat list rows | ~150 B each (80 rows ≈ 12 KB) |
+| Image preview | ~30 KB bitmap + up to 2 pages of 3.4 KB while loading |
 | Chat view, 45 messages × 480 chars (stress) | ~118 KB used → reason for `MIN_FREE_HEAP` |
 
 ## Deployment

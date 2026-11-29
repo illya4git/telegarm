@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inflateSync } from 'node:zlib';
-import { PREVIEW_PALETTE } from '@telegarm/protocol';
+import { PixelCode, PREVIEW_PALETTE } from '@telegarm/protocol';
 import jpeg from 'jpeg-js';
-import { dither, pickThumbnail, PreviewStore, renderPreview } from './preview.ts';
+import { decodePixels, dither, encodePixels, pickThumbnail, renderPreview } from './preview.ts';
 
 /** A w × h JPEG filled by `px(x, y)` → [r, g, b]. */
 function makeJpeg(w: number, h: number, px: (x: number, y: number) => [number, number, number]): Uint8Array {
@@ -17,53 +16,44 @@ function makeJpeg(w: number, h: number, px: (x: number, y: number) => [number, n
   return jpeg.encode({ data, width: w, height: h }, 95).data;
 }
 
-/** Width, height and palette indices of a palette PNG made by encodePng. */
-function readPng(png: Buffer): { w: number; h: number; idx: Uint8Array } {
-  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  let off = 8;
-  let w = 0;
-  let h = 0;
-  const idat: Buffer[] = [];
-  while (off < png.length) {
-    const len = png.readUInt32BE(off);
-    const type = png.toString('ascii', off + 4, off + 8);
-    const data = png.subarray(off + 8, off + 8 + len);
-    if (type === 'IHDR') {
-      w = data.readUInt32BE(0);
-      h = data.readUInt32BE(4);
-      assert.equal(data[9], 3); // indexed colour
-    }
-    if (type === 'PLTE') assert.equal(data.length, PREVIEW_PALETTE.length * 3);
-    if (type === 'IDAT') idat.push(data);
-    off += 12 + len;
-  }
-  const raw = inflateSync(Buffer.concat(idat));
-  const idx = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) idx.set(raw.subarray(y * (w + 1) + 1, (y + 1) * (w + 1)), y * w);
-  return { w, h, idx };
-}
+const BLACK = PREVIEW_PALETTE.indexOf(0x000000);
+const RED = PREVIEW_PALETTE.indexOf(0xff0000);
+const BLUE = PREVIEW_PALETTE.indexOf(0x0000ff);
 
-test('preview fits the box, keeps the aspect ratio and uses only palette colours', () => {
-  const img = makeJpeg(320, 160, (x, y) => [x % 256, y, 128]);
-  const { png, w, h } = renderPreview(img, 208);
-  assert.equal(w, 208);
-  assert.equal(h, 104);
-  const read = readPng(png);
-  assert.equal(read.w, 208);
-  assert.equal(read.h, 104);
-  assert.ok(read.idx.every((i) => i < PREVIEW_PALETTE.length));
+test('preview fills the square (centre crop) and is black outside the circle', () => {
+  // 300 × 100: red left third, blue middle third, red right third → the crop keeps the middle.
+  const img = makeJpeg(300, 100, (x) => (x >= 100 && x < 200 ? [0, 0, 255] : [255, 0, 0]));
+  const { idx, w, h } = renderPreview(img, 64);
+  assert.equal(w, 64);
+  assert.equal(h, 64);
+  assert.ok(idx.every((i) => i < PREVIEW_PALETTE.length));
+  assert.equal(idx[32 * 64 + 32], BLUE); // centre
+  assert.equal(idx[0], BLACK); // corner: outside the round screen
+  assert.equal(idx[64 * 64 - 1], BLACK);
+  assert.ok(!idx.includes(RED)); // the red sides were cropped away
 });
 
 test('flat palette colours come out unchanged; a mid grey dithers to black and white', () => {
-  const red = PREVIEW_PALETTE.indexOf(0xff0000);
   const flat = dither(Float32Array.from({ length: 16 * 3 }, (_, i) => [255, 0, 0][i % 3]!), 4, 4, PREVIEW_PALETTE);
-  assert.ok(flat.every((i) => i === red));
+  assert.ok(flat.every((i) => i === RED));
 
   const grey = dither(new Float32Array(32 * 32 * 3).fill(128), 32, 32, PREVIEW_PALETTE);
-  const black = grey.filter((i) => i === PREVIEW_PALETTE.indexOf(0x000000)).length;
+  const black = grey.filter((i) => i === BLACK).length;
   const white = grey.filter((i) => i === PREVIEW_PALETTE.indexOf(0xffffff)).length;
   assert.equal(black + white, 32 * 32);
   assert.ok(Math.abs(black - white) < 32 * 32 * 0.1); // about half each
+});
+
+test('pixel text: round trip, run-length coded repeats, JSON-safe characters only', () => {
+  const idx = new Uint8Array(1001); // odd: the last pair is padded
+  for (let i = 0; i < idx.length; i++) idx[i] = i < 600 ? BLACK : (i * 7) % 8;
+  const text = encodePixels(idx);
+  assert.deepEqual(decodePixels(text, idx.length), idx);
+  assert.ok(text.length < 300 + 200 + 20); // 300 black pairs collapse to a few run codes
+  for (const ch of text) {
+    const c = ch.charCodeAt(0);
+    assert.ok(c >= PixelCode.First && c <= 0x7e && c !== PixelCode.Skip && ch !== '"');
+  }
 });
 
 test('thumbnail choice: smallest covering the size, else the largest; strips and video sizes skipped', () => {
@@ -73,16 +63,4 @@ test('thumbnail choice: smallest covering the size, else the largest; strips and
   assert.equal(pickThumbnail(thumbs, 500)?.type, 'x');
   assert.equal(pickThumbnail(thumbs, 2000)?.type, 'x');
   assert.equal(pickThumbnail([t('i', NaN)], 208), null);
-});
-
-test('preview store: tokens expire and the oldest is dropped beyond the limit', async () => {
-  const store = new PreviewStore(50, 2);
-  const a = store.put(Buffer.from('a'));
-  const b = store.put(Buffer.from('b'));
-  const c = store.put(Buffer.from('c'));
-  assert.equal(store.get(a), undefined);
-  assert.equal(store.get(b)?.toString(), 'b');
-  assert.notEqual(b, c);
-  await new Promise((r) => setTimeout(r, 60));
-  assert.equal(store.get(c), undefined);
 });

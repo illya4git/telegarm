@@ -9,11 +9,14 @@ import {
   type FolderRow,
   type FoldersRes,
   type HistoryRes,
+  type PreviewPageRes,
+  type PreviewRes,
   type MsgRow,
   type ReplyRef,
 } from '@telegarm/protocol';
 import { ApiError } from './errors.ts';
-import { pickThumbnail, previewSource, renderPreview, type RenderedPreview } from './preview.ts';
+import { newSessionId } from './crypto.ts';
+import { encodePixels, pickThumbnail, previewSource, renderPreview } from './preview.ts';
 import {
   clean,
   joinLines,
@@ -37,6 +40,8 @@ const REPLY_NAME_MAX = 20;
 const BODY_MAX = 500;
 /** Room for the envelope (`{"c":…,"nx":123}`). */
 const BUDGET = PAGE_BYTES - 32;
+/** Preview pixel text per response (ASCII: one byte per character). */
+const PREVIEW_PAGE = PAGE_BYTES - 100;
 const ALL_TITLE = 'All chats';
 const ARCHIVE_TITLE = 'Archive';
 
@@ -139,6 +144,12 @@ export function msgRow(m: Message, reply?: ReplyRef): MsgRow {
   return row;
 }
 
+/** PREVIEW_PAGE characters of preview text from offset `o`, with the next offset if more. */
+function page(data: string, o: number): PreviewPageRes {
+  const d = data.slice(o, o + PREVIEW_PAGE);
+  return o + d.length < data.length ? { d, nx: o + d.length } : { d };
+}
+
 const folderTitle = (f: FolderFilter) => truncate(oneLine(f.title.text, true), TITLE_MAX);
 
 /**
@@ -215,19 +226,36 @@ export class ChatBrowser {
     return more && oldest ? { m: page, nx: oldest[0] } : { m: page };
   }
 
-  /** Dithered PNG of message `msgId`'s image (photo, video thumbnail…), fitted into `size` px. */
-  async preview(chatId: string, msgId: number, size: number): Promise<RenderedPreview> {
+  /** The current preview (one at a time), served in pages. */
+  #preview: { key: string; data: string } | undefined;
+
+  /**
+   * Dithered `size` × `size` preview of message `msgId`'s image (photo,
+   * video thumbnail…): the first page of its pixel text plus the key for the rest.
+   */
+  async preview(chatId: string, msgId: number, size: number): Promise<PreviewRes> {
     const peer = await this.#peer(chatId);
     const [msg] = await this.#client.getMessages(peer, [msgId]);
     const src = msg ? previewSource(msg.media) : null;
     const thumb = src ? pickThumbnail(src.thumbnails, size) : null;
     if (!thumb) throw new ApiError(Err.BadRequest, 'No image');
     const jpeg = await this.#client.downloadAsBuffer(thumb);
+    let img;
     try {
-      return renderPreview(jpeg, size);
+      img = renderPreview(jpeg, size);
     } catch {
       throw new ApiError(Err.BadRequest, 'Cannot read image');
     }
+    const key = newSessionId();
+    const data = encodePixels(img.idx);
+    this.#preview = { key, data };
+    return { k: key, w: img.w, h: img.h, ...page(data, 0) };
+  }
+
+  previewPage(key: string, o: number): PreviewPageRes {
+    const p = this.#preview;
+    if (!p || p.key !== key || o >= p.data.length) throw new ApiError(Err.BadRequest, 'Preview expired');
+    return page(p.data, o);
   }
 
   /**

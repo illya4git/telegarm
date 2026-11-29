@@ -36,6 +36,10 @@ monkeyc -f apps/emoji-lab/monkey.jungle -d fr55 -o apps/emoji-lab/bin/lab.prg -y
 monkeydo apps/emoji-lab/bin/lab.prg fr55
 ```
 
+In the lab, START on a selected message shows an image preview from
+`node apps/proxy/scripts/lab-preview.ts <photo.jpg>` (port 8099; turn off
+"Use Device HTTPS Requirements" in the simulator).
+
 `tools/watch.ts` shows how the Connect IQ SDK and the developer key are
 located (or set `CIQ_SDK` / `CIQ_DEV_KEY`). `System.println` output from the
 watch app appears on `monkeydo`'s stdout. Running an app in the simulator
@@ -64,6 +68,11 @@ replaces whatever was running there.
   yellow, magenta, cyan `00FFFF` and blue `0000FF`; note `COLOR_BLUE`
   (`00AAFF`) snaps to **cyan**, true blue is `COLOR_DK_BLUE`. Set things
   apart with shape, size or a palette colour.
+- `Communications.makeImageRequest` is fetched and converted by **Garmin's
+  servers** (and in the simulator needs a Garmin Connect login): never use it
+  for private content. Images travel as pixel text over JSON instead.
+- An 8-colour `BufferedBitmap` of 208 × 208 costs ~30 KB of heap
+  (`new Graphics.BufferedBitmap`; `createBufferedBitmap` is API 4.x).
 - System fonts and `Menu2` cannot draw Private Use Area glyphs or colours:
   anything shown in a menu must be plain text from the proxy.
 - A `Menu2` with a String title uses a huge font; use `MenuTitle`.

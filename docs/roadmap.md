@@ -29,8 +29,11 @@ watch app is sideloaded on a Forerunner 55.
   drawn in yellow.
 - Emoji in message bodies from 31 on-demand bitmap font pages.
 - Reactions under each message as pills (counts, own reactions filled).
-- Message selection (START, UP/DOWN, START = action menu, still empty) and
-  automatic refresh of the open chat every 10 s.
+- Message selection (START, UP/DOWN, START = action menu) and automatic
+  refresh of the open chat every 10 s.
+- Image previews from the action menu: photos, video/GIF thumbnails and
+  link previews, dithered to the 8-colour screen on the proxy, filling the
+  round screen, sent over the JSON channel (no third party sees them).
 - Replies: one-line quote of the original (sender + excerpt) above the body.
 - Chat view stays within the watchdog and heap limits (chunked wrapping,
   visible-only drawing, free-heap guard).
@@ -45,16 +48,14 @@ Planned, roughly in order:
    menu.
 2. **Explicit "mark as read"** action in a chat. Reading deliberately does
    not send read receipts today.
-3. **Media preview on demand:** a single dithered frame of a photo, video or
-   GIF, rendered by the proxy for the 8-colour screen.
-4. **Voice message transcription** on the proxy, as an action on `[voice]`
+3. **Voice message transcription** on the proxy, as an action on `[voice]`
    messages.
-5. **More users:** 2–3 people sharing the proxy. Works in principle (one shared
+4. **More users:** 2–3 people sharing the proxy. Works in principle (one shared
    client key, sessions per Telegram account); review `MAX_SESSIONS`, rate
    limits and memory per mtcute client.
-6. **Other devices:** backend and tooling are device-agnostic; the UI is
+5. **Other devices:** backend and tooling are device-agnostic; the UI is
    tuned for the FR55 (208 px round, 5 buttons) and needs per-device layouts.
-7. **Connect IQ Store:** sideload only for now, but keep within the store
+6. **Connect IQ Store:** sideload only for now, but keep within the store
    rules (`package` already builds an `.iq` without baked secrets).
 
 Explicitly **not** wanted: a background service or polling for notifications.

@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** HTTP headers sent by the watch. */
 export const Header = {
@@ -70,8 +70,7 @@ export const Route = {
   Chats: '/c',
   History: '/m',
   Preview: '/p',
-  /** GET /i/<token>: the PNG made by Preview (no headers: fetched by Garmin Connect). */
-  Image: '/i',
+  PreviewPage: '/pp',
 } as const;
 
 /**
@@ -93,12 +92,27 @@ export const Flag = {
 
 /**
  * Colours of image previews (0xRRGGBB): the Forerunner 55 palette. The proxy
- * dithers to exactly these; the watch passes them as the image request's
- * palette so Garmin Connect keeps the pixels as they are.
+ * dithers to exactly these; pixel values are indices into this list.
  */
 export const PREVIEW_PALETTE = [
   0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0x00ffff, 0xff00ff, 0xffff00,
 ] as const;
+
+/**
+ * Preview pixel encoding (`d` in PreviewRes / PreviewPageRes): row-major
+ * palette indices, two pixels per character. A character's value is its code
+ * minus `First`, minus one more above `Skip` (the backslash is never used, so
+ * nothing needs JSON escaping): values below `Pairs` are a pixel pair
+ * (left * 8 + right), values from `Pairs` on repeat the previous pair
+ * (value - Pairs + 1) more times, at most `MaxRun`. A trailing pad pixel is
+ * ignored.
+ */
+export const PixelCode = {
+  First: 0x23,
+  Skip: 0x5c,
+  Pairs: 64,
+  MaxRun: 27,
+} as const;
 
 /**
  * Invisible markers in rich text (message bodies): text between TagOpen and
@@ -135,15 +149,21 @@ export const HistoryReq = z.object({
   n: z.number().int().min(1).max(30).default(15),
 });
 
-/** Image preview of message `m` in chat `c`, fitted into `s` × `s` pixels. */
+/** Image preview of message `m` in chat `c`: `s` × `s` pixels, cropped to fill. */
 export const PreviewReq = z.object({
   c: z.string().regex(/^-?\d{1,20}$/),
   m: z.number().int().positive(),
-  s: z.number().int().min(32).max(480).default(208),
+  s: z.number().int().min(32).max(260).default(208),
+});
+/** Further pixel data of preview `k`, from character offset `o`. */
+export const PreviewPageReq = z.object({
+  k: z.string().min(8).max(64),
+  o: z.number().int().positive(),
 });
 
 export type ResumeReq = z.infer<typeof ResumeReq>;
 export type PreviewReq = z.infer<typeof PreviewReq>;
+export type PreviewPageReq = z.infer<typeof PreviewPageReq>;
 export type ChatsReq = z.infer<typeof ChatsReq>;
 export type HistoryReq = z.infer<typeof HistoryReq>;
 export type QrReq = z.infer<typeof QrReq>;
@@ -240,12 +260,19 @@ export interface HistoryRes {
   nx?: number;
 }
 
+/** First page of a preview: size, key for the rest, pixel data (PixelCode). */
 export interface PreviewRes {
-  /** Path of the PNG (`Route.Image` + one-time token), valid for a minute. */
-  u: string;
-  /** Its size in pixels. */
+  k: string;
   w: number;
   h: number;
+  d: string;
+  /** Offset for PreviewPage; absent when `d` is all of it. */
+  nx?: number;
+}
+
+export interface PreviewPageRes {
+  d: string;
+  nx?: number;
 }
 
 export interface ErrorRes {

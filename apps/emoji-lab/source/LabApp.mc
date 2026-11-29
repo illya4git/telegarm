@@ -14,9 +14,10 @@ import Toybox.WatchUi;
 //   chat list ─START─▶ chat (START: log heap) ─BACK─▶ chat list
 //   chat list ─BACK──▶ folder list ─START─▶ chat list, BACK exits
 //   scrolling to the end of the chat list appends canned rows (paging).
-// Image for the action key. The simulator fetches images through a Garmin
-// online service (needs a Connect login), so this must be a public URL.
-const LAB_IMAGE_URL = "http://127.0.0.1:8099/p.png";
+//   chat: select a message, START → the real ImageView, pixel pages from a
+//   local server answering /p and /pp like the proxy: apps/proxy/scripts/
+//   lab-preview.ts (needs "Use Device HTTPS Requirements" off in the simulator).
+const LAB_PREVIEW_URL = "http://127.0.0.1:8099";
 
 class LabApp extends Application.AppBase {
     private var _list as ListView? = null;
@@ -137,36 +138,59 @@ class LabApp extends Application.AppBase {
         WatchUi.switchToView(view, new LabDelegate(view, method(:showImage), method(:closeChat)), WatchUi.SLIDE_IMMEDIATE);
     }
 
-    // START on a selected message: the real ImageView with the app's image
-    // request options.
+    // START on a selected message: the real ImageView fed like the app does.
     private var _image as ImageView? = null;
 
     function showImage() as Void {
-        var s = System.getSystemStats();
-        System.println("[lab] image: free before=" + s.freeMemory);
+        System.println("[lab] image: free before=" + System.getSystemStats().freeMemory);
         var view = new ImageView();
         _image = view;
         WatchUi.switchToView(view, new ImageDelegate(method(:closeImage)), WatchUi.SLIDE_IMMEDIATE);
-        view.setStatus("Downloading...");
-        Communications.makeImageRequest(LAB_IMAGE_URL, null, {
-            :maxWidth => 208,
-            :maxHeight => 208,
-            :palette => Proto.PREVIEW_PALETTE,
-            :dithering => Communications.IMAGE_DITHERING_NONE
-        }, method(:onImage));
+        post(Proto.R_PREVIEW, { "c" => "1", "m" => 1, "s" => 208 });
     }
 
-    function onImage(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void {
+    private function post(path as String, body as Dictionary) as Void {
+        Communications.makeWebRequest(LAB_PREVIEW_URL + path, body as Dictionary<Object, Object>, {
+            :method => Communications.HTTP_REQUEST_METHOD_POST,
+            :headers => { "Content-Type" => Communications.REQUEST_CONTENT_TYPE_JSON },
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+        }, method(:onPage));
+    }
+
+    function onPage(code as Number, data as Dictionary or String or Null) as Void {
         var view = _image;
-        System.println("[lab] image -> " + code + "; free=" + System.getSystemStats().freeMemory);
         if (view == null) {
             return;
         }
-        if (code == 200 && data != null) {
-            view.setImage(data);
-        } else {
+        if (code != 200 || !(data instanceof Dictionary)) {
             view.setError(Api.describe(code));
+            return;
         }
+        var w = data.get("w");
+        if (w instanceof Number) {
+            view.begin(w, data["h"] as Number);
+            view.setOnNeed(method(:need));
+        }
+        _busy = false;
+        view.addPage(data["d"] as String);
+        var nx = data.get("nx");
+        _next = nx instanceof Number ? nx : null;
+        System.println("[lab] page; next=" + nx + " queued=" + view.queued() + " free=" + System.getSystemStats().freeMemory);
+        need();
+    }
+
+    // Same rule as Flow.previewNeed: at most one page waiting to be decoded.
+    private var _next as Number? = null;
+    private var _busy as Boolean = false;
+
+    function need() as Void {
+        var view = _image;
+        var next = _next;
+        if (view == null || next == null || _busy || view.queued() > 1) {
+            return;
+        }
+        _busy = true;
+        post(Proto.R_PREVIEW_PAGE, { "k" => "lab-key-1", "o" => next });
     }
 
     function closeImage() as Void {

@@ -1,14 +1,13 @@
 /**
  * Image previews for the watch: a JPEG thumbnail of a message's media is
- * scaled to fit the screen, dithered to the device palette (the watch cannot
- * show anything else) and encoded as a small palette PNG. Garmin Connect
- * fetches it by a one-time URL (it cannot send our headers).
+ * scaled to fill the (round) screen, dithered to the device palette (the
+ * watch cannot show anything else) and encoded as compact text (PixelCode)
+ * that travels through the normal JSON channel, so no third party (e.g. Garmin
+ * Connect's image service) ever sees it.
  */
-import { crc32, deflateSync } from 'node:zlib';
 import type { Message, Thumbnail } from '@mtcute/node';
-import { PREVIEW_PALETTE } from '@telegarm/protocol';
+import { PixelCode, PREVIEW_PALETTE } from '@telegarm/protocol';
 import jpeg from 'jpeg-js';
-import { newSessionId } from './crypto.ts';
 
 /** Something with JPEG thumbnails: a photo or a document (video, GIF, file…). */
 export interface ThumbSource {
@@ -54,12 +53,17 @@ export function pickThumbnail<T extends SizedThumb>(thumbs: ReadonlyArray<T>, si
 }
 
 export interface RenderedPreview {
-  png: Buffer;
+  /** Palette indices, row-major, w × h. */
+  idx: Uint8Array;
   w: number;
   h: number;
 }
 
-/** JPEG → PNG fitted into `size` × `size`, every pixel one of PREVIEW_PALETTE. */
+/**
+ * JPEG → `size` × `size` palette indices: scaled to cover the square and
+ * centre-cropped, everything outside the inscribed circle (the round screen)
+ * black.
+ */
 export function renderPreview(jpegData: Uint8Array, size: number): RenderedPreview {
   const img = jpeg.decode(jpegData, {
     useTArray: true,
@@ -67,32 +71,49 @@ export function renderPreview(jpegData: Uint8Array, size: number): RenderedPrevi
     maxResolutionInMP: 12,
     maxMemoryUsageInMB: 64,
   });
-  const scale = Math.min(size / img.width, size / img.height);
-  const w = Math.max(1, Math.round(img.width * scale));
-  const h = Math.max(1, Math.round(img.height * scale));
-  const rgb = resize(img.data, img.width, img.height, w, h);
+  const side = Math.min(img.width, img.height); // source square that covers the screen
+  const rgb = resize(img.data, img.width, img.height, (img.width - side) / 2, (img.height - side) / 2, side, size);
   enhance(rgb);
-  return { png: encodePng(dither(rgb, w, h, PREVIEW_PALETTE), w, h, PREVIEW_PALETTE), w, h };
+  const idx = dither(rgb, size, size, PREVIEW_PALETTE);
+  maskCircle(idx, size, PREVIEW_PALETTE.indexOf(0x000000));
+  return { idx, w: size, h: size };
 }
 
-/** Area-average resampling (box filter) of packed RGB to w × h floats. */
-export function resize(src: Uint8Array, sw: number, sh: number, w: number, h: number): Float32Array {
-  const out = new Float32Array(w * h * 3);
-  const fx = sw / w;
-  const fy = sh / h;
+/** Sets every pixel outside the circle inscribed in the size × size square to `fill`. */
+function maskCircle(idx: Uint8Array, size: number, fill: number): void {
+  const r = size / 2;
+  for (let y = 0; y < size; y++) {
+    const dy = y + 0.5 - r;
+    const half = Math.sqrt(Math.max(0, r * r - dy * dy));
+    const left = Math.max(0, Math.floor(r - half));
+    const right = Math.min(size, Math.ceil(r + half));
+    idx.fill(fill, y * size, y * size + left);
+    idx.fill(fill, y * size + right, (y + 1) * size);
+  }
+}
+
+/**
+ * Area-average resampling (box filter) of the square `side` × `side` at
+ * (cx, cy) of packed RGB (sw × sh) to size × size floats.
+ */
+export function resize(src: Uint8Array, sw: number, sh: number, cx: number, cy: number, side: number, size: number): Float32Array {
+  const out = new Float32Array(size * size * 3);
+  const f = side / size;
+  const w = size;
+  const h = size;
   for (let y = 0; y < h; y++) {
-    const y0 = y * fy;
-    const y1 = y0 + fy;
+    const y0 = cy + y * f;
+    const y1 = y0 + f;
     for (let x = 0; x < w; x++) {
-      const x0 = x * fx;
-      const x1 = x0 + fx;
+      const x0 = cx + x * f;
+      const x1 = x0 + f;
       let r = 0;
       let g = 0;
       let b = 0;
       let total = 0;
-      for (let sy = Math.floor(y0); sy < Math.min(sh, Math.ceil(y1)); sy++) {
+      for (let sy = Math.max(0, Math.floor(y0)); sy < Math.min(sh, Math.ceil(y1)); sy++) {
         const wy = Math.min(y1, sy + 1) - Math.max(y0, sy);
-        for (let sx = Math.floor(x0); sx < Math.min(sw, Math.ceil(x1)); sx++) {
+        for (let sx = Math.max(0, Math.floor(x0)); sx < Math.min(sw, Math.ceil(x1)); sx++) {
           const wgt = wy * (Math.min(x1, sx + 1) - Math.max(x0, sx));
           const i = (sy * sw + sx) * 3;
           r += src[i]! * wgt;
@@ -196,68 +217,48 @@ export function dither(rgb: Float32Array, w: number, h: number, palette: readonl
 
 const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v);
 
-/** Palette PNG (colour type 3, 8 bits per index). */
-export function encodePng(idx: Uint8Array, w: number, h: number, palette: readonly number[]): Buffer {
-  const raw = Buffer.alloc((w + 1) * h);
-  for (let y = 0; y < h; y++) {
-    raw[y * (w + 1)] = 0; // filter: none
-    raw.set(idx.subarray(y * w, (y + 1) * w), y * (w + 1) + 1);
+// ------------------------------------------------------------ encoding
+
+const PAD = PixelCode.First;
+const char = (v: number) => String.fromCharCode(PAD + v + (PAD + v >= PixelCode.Skip ? 1 : 0));
+const value = (code: number) => code - PAD - (code > PixelCode.Skip ? 1 : 0);
+
+/** Palette indices (< 8) → PixelCode text: pixel pairs, repeats run-length coded. */
+export function encodePixels(idx: Uint8Array): string {
+  const out: string[] = [];
+  let prev = -1;
+  let run = 0;
+  const flush = () => {
+    if (run > 0) out.push(char(PixelCode.Pairs + run - 1));
+    run = 0;
+  };
+  for (let i = 0; i < idx.length; i += 2) {
+    const v = idx[i]! * 8 + (idx[i + 1] ?? 0);
+    if (v === prev) {
+      if (++run === PixelCode.MaxRun) flush();
+    } else {
+      flush();
+      out.push(char(v));
+      prev = v;
+    }
   }
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0);
-  ihdr.writeUInt32BE(h, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 3; // indexed colour
-  const plte = Buffer.alloc(palette.length * 3);
-  palette.forEach((c, i) => plte.writeUIntBE(c, i * 3, 3));
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', ihdr),
-    chunk('PLTE', plte),
-    chunk('IDAT', deflateSync(raw)),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
+  flush();
+  return out.join('');
 }
 
-function chunk(type: string, data: Buffer): Buffer {
-  const head = Buffer.alloc(8);
-  head.writeUInt32BE(data.length, 0);
-  head.write(type, 4, 'ascii');
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
-  return Buffer.concat([head, data, crc]);
-}
-
-/**
- * Rendered previews by one-time token, in memory only: the watch gets the
- * token from an authenticated call, Garmin Connect fetches the PNG with it
- * shortly after. Expired after `ttlMs`; the oldest is dropped beyond `max`.
- */
-export class PreviewStore {
-  readonly #items = new Map<string, { png: Buffer; exp: number }>();
-  readonly #ttlMs: number;
-  readonly #max: number;
-
-  constructor(ttlMs = 60_000, max = 16) {
-    this.#ttlMs = ttlMs;
-    this.#max = max;
+/** Inverse of encodePixels (tests; the watch has its own). */
+export function decodePixels(text: string, count: number): Uint8Array {
+  const out = new Uint8Array(count + 1);
+  let n = 0;
+  let prev = 0;
+  for (let i = 0; i < text.length; i++) {
+    const v = value(text.charCodeAt(i));
+    const reps = v < PixelCode.Pairs ? 1 : v - PixelCode.Pairs + 1;
+    if (v < PixelCode.Pairs) prev = v;
+    for (let k = 0; k < reps; k++) {
+      out[n++] = prev >> 3;
+      out[n++] = prev & 7;
+    }
   }
-
-  put(png: Buffer): string {
-    this.#sweep();
-    while (this.#items.size >= this.#max) this.#items.delete(this.#items.keys().next().value!);
-    const token = newSessionId();
-    this.#items.set(token, { png, exp: Date.now() + this.#ttlMs });
-    return token;
-  }
-
-  get(token: string): Buffer | undefined {
-    this.#sweep();
-    return this.#items.get(token)?.png;
-  }
-
-  #sweep(): void {
-    const now = Date.now();
-    for (const [k, v] of this.#items) if (v.exp <= now) this.#items.delete(k);
-  }
+  return out.subarray(0, count);
 }

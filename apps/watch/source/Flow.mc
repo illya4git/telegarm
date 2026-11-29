@@ -1,5 +1,3 @@
-import Toybox.Communications;
-import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.System;
 import Toybox.Timer;
@@ -436,13 +434,18 @@ class Flow {
 
     // ------------------------------------------------------- image preview
     //
-    // Two steps: /p renders a dithered PNG on the proxy and returns a one-time
-    // path; Garmin Connect then downloads it as a bitmap (it cannot send our
-    // headers). The palette is pinned so the phone keeps the proxy's pixels.
+    // The proxy renders a dithered, screen-filling preview and sends its
+    // pixels as text in pages (/p, then /pp by key and offset) over the normal
+    // JSON channel, so no image service ever sees it. ImageView decodes a page
+    // while the next one downloads; at most one page is fetched ahead.
 
-    // Free heap needed before asking for a preview (a 208 px bitmap ≈ 22 KB).
-    const PREVIEW_MIN_HEAP = 40000;
+    // Free heap needed before asking for a preview: the 8-colour 208 px bitmap
+    // (~30 KB, measured) plus two pages of pixel text and a response being parsed.
+    const PREVIEW_MIN_HEAP = 48000;
     private var _imageView as ImageView? = null;
+    private var _previewKey as String = "";
+    private var _previewNext as Number? = null;
+    private var _previewBusy as Boolean = false; // a page request is in flight
 
     function viewImage() as Void {
         var chat = _chatView;
@@ -455,55 +458,89 @@ class Flow {
         _imageView = view;
         _step = STEP_IMAGE;
         _show(view, new ImageDelegate(method(:closeImage)));
+        // Make room: the chat's emoji fonts reload on return; the chat list
+        // rows (kept for BACK) are reloaded then too.
+        Rich.reset();
+        if (System.getSystemStats().freeMemory < PREVIEW_MIN_HEAP) {
+            _chatList = null;
+        }
         if (System.getSystemStats().freeMemory < PREVIEW_MIN_HEAP) {
             view.setError("Not enough memory");
             return;
         }
+        _previewNext = null;
+        _previewBusy = true;
         var size = System.getDeviceSettings().screenWidth;
         _api.post(Proto.R_PREVIEW, { "c" => _chatId, "m" => row[0], "s" => size }, method(:onPreview));
     }
 
     function onPreview(code as Number, data as Dictionary) as Void {
         var view = _imageView;
-        if (_step != STEP_IMAGE || view == null) {
+        if (!_imageOk(view, code, data)) {
             return;
+        }
+        var k = data.get("k");
+        var w = data.get("w");
+        var h = data.get("h");
+        if (!(k instanceof String) || !(w instanceof Number) || !(h instanceof Number)) {
+            (view as ImageView).setError("Bad preview");
+            return;
+        }
+        _previewKey = k;
+        (view as ImageView).begin(w, h);
+        (view as ImageView).setOnNeed(method(:previewNeed));
+        _previewData(view as ImageView, data);
+    }
+
+    function onPreviewPage(code as Number, data as Dictionary) as Void {
+        var view = _imageView;
+        if (_imageOk(view, code, data)) {
+            _previewData(view as ImageView, data);
+        }
+    }
+
+    private function _previewData(view as ImageView, data as Dictionary) as Void {
+        _previewBusy = false;
+        view.addPage(data["d"] as String);
+        var nx = data.get("nx");
+        _previewNext = nx instanceof Number ? nx : null;
+        previewNeed();
+    }
+
+    // Fetches the next page while at most one is waiting to be decoded (also
+    // called by ImageView after each decoded page).
+    function previewNeed() as Void {
+        var view = _imageView;
+        var next = _previewNext;
+        if (_step != STEP_IMAGE || view == null || next == null || _previewBusy || view.queued() > 1) {
+            return;
+        }
+        _previewBusy = true;
+        _api.post(Proto.R_PREVIEW_PAGE, { "k" => _previewKey, "o" => next }, method(:onPreviewPage));
+    }
+
+    // True if a preview response is for the image screen still shown and has
+    // pixel data; otherwise shows the error (or signs out).
+    private function _imageOk(view as ImageView?, code as Number, data as Dictionary) as Boolean {
+        if (_step != STEP_IMAGE || view == null) {
+            return false;
         }
         var e = _api.check(code, data);
         if (e == Proto.ERR_TOKEN) {
             _signedOut();
-            return;
+            return false;
         }
-        var u = data.get("u");
-        var w = data.get("w");
-        var h = data.get("h");
-        if (e != Api.OK || !(u instanceof String) || !(w instanceof Number) || !(h instanceof Number)) {
+        if (e != Api.OK || !(data.get("d") instanceof String)) {
             view.setError(_api.lastMessage);
-            return;
+            return false;
         }
-        view.setStatus("Downloading...");
-        Communications.makeImageRequest(Prefs.proxyUrl() + u, null, {
-            :maxWidth => w,
-            :maxHeight => h,
-            :palette => Proto.PREVIEW_PALETTE,
-            :dithering => Communications.IMAGE_DITHERING_NONE
-        }, method(:onImage));
-    }
-
-    function onImage(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void {
-        var view = _imageView;
-        if (_step != STEP_IMAGE || view == null) {
-            return;
-        }
-        System.println("[img] -> " + code);
-        if (code == 200 && data != null) {
-            view.setImage(data);
-        } else {
-            view.setError(code == 404 ? "Expired, try again" : Api.describe(code));
-        }
+        return true;
     }
 
     function closeImage() as Void {
+        _api.cancel(); // drop a page still on its way
         _imageView = null;
+        _previewNext = null;
         showChat(); // the selection is kept
     }
 

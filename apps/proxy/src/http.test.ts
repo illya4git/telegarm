@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, test } from 'node:test';
-import { Err, Header, Route, State, type AuthRes, type ChatsRes, type FoldersRes, type HistoryRes } from '@telegarm/protocol';
+import { Err, Header, Route, State, type AuthRes, type ChatsRes, type FoldersRes, type HistoryRes, type PreviewPageRes, type PreviewRes } from '@telegarm/protocol';
 import { ClientKey, TokenSealer } from './crypto.ts';
 import { ApiError } from './errors.ts';
-import type { RenderedPreview } from './preview.ts';
 import { createApp } from './http.ts';
 import { SessionManager } from './sessions.ts';
 import type { AuthSession } from './telegram.ts';
@@ -55,9 +54,13 @@ class FakeSession implements AuthSession {
     if (this.state !== State.Ready) throw new ApiError(Err.WrongState, 'Wrong step');
     return { c: [[String(o), `chat ${f}/${o}`, 0, '', 0]], ...(n > 1 ? { nx: o + 1 } : {}) };
   }
-  async preview(chatId: string, msgId: number, size: number): Promise<RenderedPreview> {
+  async preview(chatId: string, msgId: number, size: number): Promise<PreviewRes> {
     if (msgId === 404) throw new ApiError(Err.BadRequest, 'No image');
-    return { png: Buffer.from(`png ${chatId}/${msgId}/${size}`), w: size, h: size / 2 };
+    return { k: `key-${chatId}-${msgId}`, w: size, h: size, d: 'abc', nx: 3 };
+  }
+  previewPage(key: string, o: number): PreviewPageRes {
+    if (key !== 'key--100-7') throw new ApiError(Err.BadRequest, 'Preview expired');
+    return { d: `page@${o}` };
   }
   async history(chatId: string, older: number | undefined): Promise<HistoryRes> {
     return { m: [[older ? older - 1 : 100, '', `in ${chatId}`, 0, 1]] };
@@ -169,16 +172,16 @@ test('content routes need a signed-in session and validate input', async () => {
   assert.equal((await call(Route.Chats, { n: 999 }, ready)).json.e, Err.BadRequest);
 });
 
-test('previews: authenticated call returns a one-time path; the PNG is served without headers', async () => {
+test('previews: first page with key and size, then pages by key and offset', async () => {
   const ready = (await call(Route.SessionResume, { t: sealer.seal('good-session') })).json.sid as string;
-  const res = (await call(Route.Preview, { c: '-100', m: 7, s: 200 }, ready)).json;
-  assert.equal(res.w, 200);
-  assert.equal(res.h, 100);
-  assert.match(res.u as string, /^\/i\/[\w-]{20,}$/);
-  const img = await app.request(res.u as string);
-  assert.equal(img.status, 200);
-  assert.equal(img.headers.get('content-type'), 'image/png');
-  assert.equal(await img.text(), 'png -100/7/200');
-  assert.equal((await app.request('/i/not-a-token')).status, 404);
+  assert.deepEqual((await call(Route.Preview, { c: '-100', m: 7, s: 200 }, ready)).json, {
+    k: 'key--100-7',
+    w: 200,
+    h: 200,
+    d: 'abc',
+    nx: 3,
+  });
+  assert.deepEqual((await call(Route.PreviewPage, { k: 'key--100-7', o: 3 }, ready)).json, { d: 'page@3' });
+  assert.equal((await call(Route.PreviewPage, { k: 'wrong-key', o: 3 }, ready)).json.e, Err.BadRequest);
   assert.equal((await call(Route.Preview, { c: '-100', m: 404 }, ready)).json.e, Err.BadRequest);
 });
