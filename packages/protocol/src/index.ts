@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** HTTP headers sent by the watch. */
 export const Header = {
@@ -99,19 +99,25 @@ export const PREVIEW_PALETTE = [
 ] as const;
 
 /**
- * Preview pixel encoding (`d` in PreviewRes / PreviewPageRes): row-major
- * palette indices, two pixels per character. A character's value is its code
- * minus `First`, minus one more above `Skip` (the backslash is never used, so
- * nothing needs JSON escaping): values below `Pairs` are a pixel pair
- * (left * 8 + right), values from `Pairs` on repeat the previous pair
- * (value - Pairs + 1) more times, at most `MaxRun`. A trailing pad pixel is
- * ignored.
+ * Preview image encoding (`d` in PreviewRes / PreviewPageRes), drawn by the
+ * watch with a few native calls per row instead of per-pixel work (the FR55
+ * needs ~1 ms per interpreted step). Rows top to bottom, each:
+ *
+ *   bg k  then k × ( colour col n glyph×n )
+ *
+ * Every symbol is one printable character whose value is its code minus
+ * `First`, minus one more above `Skip` (no backslash, so no JSON escaping).
+ * The row is filled with palette colour `bg`; then each further colour is
+ * drawn with the watch's glyph font from glyph column `col` (× `GlyphWidth`
+ * px): each glyph is a mask of `GlyphWidth` pixels, the highest bit leftmost.
+ * Pixels outside the round screen are not encoded (invisible anyway). Pages
+ * hold whole rows. The glyph font's characters use the same value mapping.
  */
-export const PixelCode = {
+export const ImageCode = {
   First: 0x23,
   Skip: 0x5c,
-  Pairs: 64,
-  MaxRun: 27,
+  GlyphWidth: 6,
+  Glyphs: 64,
 } as const;
 
 /**
@@ -155,7 +161,7 @@ export const PreviewReq = z.object({
   m: z.number().int().positive(),
   s: z.number().int().min(32).max(260).default(208),
 });
-/** Further pixel data of preview `k`, from character offset `o`. */
+/** Page `o` (1, 2, …) of preview `k`. */
 export const PreviewPageReq = z.object({
   k: z.string().min(8).max(64),
   o: z.number().int().positive(),
@@ -260,13 +266,13 @@ export interface HistoryRes {
   nx?: number;
 }
 
-/** First page of a preview: size, key for the rest, pixel data (PixelCode). */
+/** First page of a preview: size, key for the rest, rows of image data (ImageCode). */
 export interface PreviewRes {
   k: string;
   w: number;
   h: number;
   d: string;
-  /** Offset for PreviewPage; absent when `d` is all of it. */
+  /** Next page number for PreviewPage; absent when this was the last. */
   nx?: number;
 }
 

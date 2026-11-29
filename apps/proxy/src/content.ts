@@ -16,7 +16,7 @@ import {
 } from '@telegarm/protocol';
 import { ApiError } from './errors.ts';
 import { newSessionId } from './crypto.ts';
-import { encodePixels, pickThumbnail, previewSource, renderPreview } from './preview.ts';
+import { encodeRows, pageRows, pickThumbnail, previewSource, renderPreview } from './preview.ts';
 import {
   clean,
   joinLines,
@@ -40,7 +40,7 @@ const REPLY_NAME_MAX = 20;
 const BODY_MAX = 500;
 /** Room for the envelope (`{"c":…,"nx":123}`). */
 const BUDGET = PAGE_BYTES - 32;
-/** Preview pixel text per response (ASCII: one byte per character). */
+/** Preview image text per response (ASCII: one byte per character; whole rows). */
 const PREVIEW_PAGE = PAGE_BYTES - 100;
 const ALL_TITLE = 'All chats';
 const ARCHIVE_TITLE = 'Archive';
@@ -144,10 +144,9 @@ export function msgRow(m: Message, reply?: ReplyRef): MsgRow {
   return row;
 }
 
-/** PREVIEW_PAGE characters of preview text from offset `o`, with the next offset if more. */
-function page(data: string, o: number): PreviewPageRes {
-  const d = data.slice(o, o + PREVIEW_PAGE);
-  return o + d.length < data.length ? { d, nx: o + d.length } : { d };
+/** Page `o` of a preview, with the next page number if there is one. */
+function page(pages: readonly string[], o: number): PreviewPageRes {
+  return o + 1 < pages.length ? { d: pages[o]!, nx: o + 1 } : { d: pages[o]! };
 }
 
 const folderTitle = (f: FolderFilter) => truncate(oneLine(f.title.text, true), TITLE_MAX);
@@ -227,11 +226,11 @@ export class ChatBrowser {
   }
 
   /** The current preview (one at a time), served in pages. */
-  #preview: { key: string; data: string } | undefined;
+  #preview: { key: string; pages: string[] } | undefined;
 
   /**
    * Dithered `size` × `size` preview of message `msgId`'s image (photo,
-   * video thumbnail…): the first page of its pixel text plus the key for the rest.
+   * video thumbnail…): the first page of its image rows plus the key for the rest.
    */
   async preview(chatId: string, msgId: number, size: number): Promise<PreviewRes> {
     const peer = await this.#peer(chatId);
@@ -247,15 +246,15 @@ export class ChatBrowser {
       throw new ApiError(Err.BadRequest, 'Cannot read image');
     }
     const key = newSessionId();
-    const data = encodePixels(img.idx);
-    this.#preview = { key, data };
-    return { k: key, w: img.w, h: img.h, ...page(data, 0) };
+    const pages = pageRows(encodeRows(img.idx, size), PREVIEW_PAGE);
+    this.#preview = { key, pages };
+    return { k: key, w: img.w, h: img.h, ...page(pages, 0) };
   }
 
   previewPage(key: string, o: number): PreviewPageRes {
     const p = this.#preview;
-    if (!p || p.key !== key || o >= p.data.length) throw new ApiError(Err.BadRequest, 'Preview expired');
-    return page(p.data, o);
+    if (!p || p.key !== key || o >= p.pages.length) throw new ApiError(Err.BadRequest, 'Preview expired');
+    return page(p.pages, o);
   }
 
   /**

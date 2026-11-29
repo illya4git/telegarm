@@ -227,17 +227,26 @@ carry `Flag.Image`; the action menu then offers "View image".
   and centre-crops it, stretches contrast and boosts saturation a little,
   dithers to `PREVIEW_PALETTE` (the FR55's 8 colours; serpentine
   Floyd–Steinberg) and blacks out everything outside the round screen.
-- **Transport:** `PixelCode` text in the normal JSON channel: two pixels per
-  printable ASCII character, run-length codes for repeats, about 14 000
-  characters (5 pages of 3.4 KB) for a 208 px photo. `/p` returns the first
-  page and a key, `/pp` the rest; the session keeps only its latest preview.
-- **Watch** (`ImageView`): an 8-colour `BufferedBitmap` (~30 KB at 208 px),
-  filled a slice per 50 ms tick by drawing non-black colour runs (watchdog:
-  at most 500 steps or 30 ms per tick, a same-colour stretch is one step;
-  more tripped it on the device);
-  at most one page is fetched ahead (`Flow.previewNeed`), so the image fills
-  in from the top while the next page downloads. Before starting, the chat's
-  emoji fonts are freed and, if still short of 48 KB, the chat list rows.
+- **Transport:** `ImageCode` rows in the normal JSON channel, made so the
+  watch does no per-pixel work (the FR55 needs ~1 ms per interpreted step;
+  per-pixel decoding took about a minute per image). Each row is a background
+  colour, then per further colour a start column and a run of 6-pixel pattern
+  glyphs. Pixels outside the round screen are not sent. A 208 px photo is
+  12–18k characters, 4–6 pages of 3.4 KB, each holding whole rows; `/p`
+  returns the first page and a key, `/pp` the rest by page number.
+- **Watch** (`ImageView`): an 8-colour `BufferedBitmap` (~30 KB at 208 px).
+  Per row: one `fillRectangle` with the background, then one `drawText` per
+  further colour with the generated `pixels` font (`tools/pixel-font.ts`: 64
+  glyphs, one per 6-pixel pattern). Rows are drawn for up to 200 ms per 50 ms
+  tick; the screen is redrawn at most every 0.5 s (ticks pause until the
+  redraw has run, otherwise back-to-back ticks starve it). At most one page is
+  fetched ahead (`Flow.previewNeed`). Before starting, the chat's emoji fonts
+  are freed and, if still short of 48 KB, the chat list rows.
+- **Glyph font quirks:** the resource compiler crops glyphs to their visible
+  pixels and rejects empty ones, so each glyph has a second "marker" row (first
+  and last pixel set) that keeps it 6 px wide; it lands on the next image row,
+  which that row's background fill always overpaints. `drawText` puts a
+  glyph's top row 1 px below `y` (`GLYPH_DY`).
 - **Why not `makeImageRequest`:** Garmin Connect has images downloaded and
   converted by Garmin's servers (seen in the proxy log: a Java client on a
   Garmin network fetched the URL), which would show private photos to Garmin;

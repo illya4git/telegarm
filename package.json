@@ -15,7 +15,8 @@
     "watch:build": "pnpm --filter @telegarm/watch build",
     "watch:sim": "pnpm --filter @telegarm/watch sim",
     "keys": "node tools/gen-keys.ts",
-    "emoji": "node tools/emoji/build-font.ts"
+    "emoji": "node tools/emoji/build-font.ts",
+    "pixel-font": "node tools/pixel-font.ts"
   },
   "devDependencies": {
     "@napi-rs/canvas": "^1.2.1",

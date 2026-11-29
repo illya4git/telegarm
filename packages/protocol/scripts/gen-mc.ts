@@ -7,7 +7,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CodeType, Err, Flag, Folder, Header, Markup, PixelCode, PREVIEW_PALETTE, PROTOCOL_VERSION, Route, State } from '../src/index.ts';
+import { CodeType, Err, Flag, Folder, Header, ImageCode, Markup, PREVIEW_PALETTE, PROTOCOL_VERSION, Route, State } from '../src/index.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = resolve(here, '../../../apps/watch/source/gen/Protocol.mc');
@@ -42,7 +42,7 @@ ${block('FOLDER', Folder)}
 
 ${block('MARK', Markup)}
 
-${block('PIX', PixelCode)}
+${block('IMG', ImageCode)}
 
     const PREVIEW_PALETTE = [${PREVIEW_PALETTE.map((c) => `0x${c.toString(16).padStart(6, '0').toUpperCase()}`).join(', ')}] as Array<Number>;
 }

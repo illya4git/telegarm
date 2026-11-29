@@ -1,12 +1,12 @@
 /**
  * Image previews for the watch: a JPEG thumbnail of a message's media is
  * scaled to fill the (round) screen, dithered to the device palette (the
- * watch cannot show anything else) and encoded as compact text (PixelCode)
+ * watch cannot show anything else) and encoded as rows of glyph runs (ImageCode)
  * that travels through the normal JSON channel, so no third party (e.g. Garmin
  * Connect's image service) ever sees it.
  */
 import type { Message, Thumbnail } from '@mtcute/node';
-import { PixelCode, PREVIEW_PALETTE } from '@telegarm/protocol';
+import { ImageCode, PREVIEW_PALETTE } from '@telegarm/protocol';
 import jpeg from 'jpeg-js';
 
 /** Something with JPEG thumbnails: a photo or a document (video, GIF, file…). */
@@ -79,14 +79,18 @@ export function renderPreview(jpegData: Uint8Array, size: number): RenderedPrevi
   return { idx, w: size, h: size };
 }
 
+/** Columns [left, right) of row y inside the circle inscribed in the size × size square. */
+export function circleSpan(y: number, size: number): [left: number, right: number] {
+  const r = size / 2;
+  const dy = y + 0.5 - r;
+  const half = Math.sqrt(Math.max(0, r * r - dy * dy));
+  return [Math.max(0, Math.floor(r - half)), Math.min(size, Math.ceil(r + half))];
+}
+
 /** Sets every pixel outside the circle inscribed in the size × size square to `fill`. */
 function maskCircle(idx: Uint8Array, size: number, fill: number): void {
-  const r = size / 2;
   for (let y = 0; y < size; y++) {
-    const dy = y + 0.5 - r;
-    const half = Math.sqrt(Math.max(0, r * r - dy * dy));
-    const left = Math.max(0, Math.floor(r - half));
-    const right = Math.min(size, Math.ceil(r + half));
+    const [left, right] = circleSpan(y, size);
     idx.fill(fill, y * size, y * size + left);
     idx.fill(fill, y * size + right, (y + 1) * size);
   }
@@ -219,46 +223,99 @@ const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v);
 
 // ------------------------------------------------------------ encoding
 
-const PAD = PixelCode.First;
-const char = (v: number) => String.fromCharCode(PAD + v + (PAD + v >= PixelCode.Skip ? 1 : 0));
-const value = (code: number) => code - PAD - (code > PixelCode.Skip ? 1 : 0);
+const G = ImageCode.GlyphWidth;
+const sym = (v: number) => {
+  const c = ImageCode.First + v;
+  return String.fromCharCode(c >= ImageCode.Skip ? c + 1 : c);
+};
+const value = (code: number) => code - ImageCode.First - (code > ImageCode.Skip ? 1 : 0);
 
-/** Palette indices (< 8) → PixelCode text: pixel pairs, repeats run-length coded. */
-export function encodePixels(idx: Uint8Array): string {
-  const out: string[] = [];
-  let prev = -1;
-  let run = 0;
-  const flush = () => {
-    if (run > 0) out.push(char(PixelCode.Pairs + run - 1));
-    run = 0;
-  };
-  for (let i = 0; i < idx.length; i += 2) {
-    const v = idx[i]! * 8 + (idx[i + 1] ?? 0);
-    if (v === prev) {
-      if (++run === PixelCode.MaxRun) flush();
-    } else {
-      flush();
-      out.push(char(v));
-      prev = v;
+/**
+ * One ImageCode row per pixel row of a size × size image: the most common
+ * colour (inside the round screen) as background, the others as glyph runs
+ * covering only their own span. Pixels outside the circle are left out.
+ */
+export function encodeRows(idx: Uint8Array, size: number): string[] {
+  const rows: string[] = [];
+  const count = new Array<number>(8);
+  for (let y = 0; y < size; y++) {
+    const [left, right] = circleSpan(y, size);
+    const row = idx.subarray(y * size, (y + 1) * size);
+    count.fill(0);
+    for (let x = left; x < right; x++) count[row[x]!]!++;
+    let bg = 0;
+    for (let c = 1; c < 8; c++) if (count[c]! > count[bg]!) bg = c;
+    const runs: string[] = [];
+    for (let c = 0; c < 8; c++) {
+      if (c === bg || count[c] === 0) continue;
+      let first = right;
+      let last = left;
+      for (let x = left; x < right; x++) {
+        if (row[x] === c) {
+          if (x < first) first = x;
+          last = x;
+        }
+      }
+      const col0 = Math.floor(first / G);
+      const col1 = Math.floor(last / G);
+      let glyphs = '';
+      for (let col = col0; col <= col1; col++) {
+        let mask = 0;
+        for (let b = 0; b < G; b++) {
+          const x = col * G + b;
+          if (x >= left && x < right && row[x] === c) mask |= 1 << (G - 1 - b);
+        }
+        glyphs += sym(mask);
+      }
+      runs.push(sym(c) + sym(col0) + sym(col1 - col0 + 1) + glyphs);
     }
+    rows.push(sym(bg) + sym(runs.length) + runs.join(''));
   }
-  flush();
-  return out.join('');
+  return rows;
 }
 
-/** Inverse of encodePixels (tests; the watch has its own). */
-export function decodePixels(text: string, count: number): Uint8Array {
-  const out = new Uint8Array(count + 1);
-  let n = 0;
-  let prev = 0;
-  for (let i = 0; i < text.length; i++) {
-    const v = value(text.charCodeAt(i));
-    const reps = v < PixelCode.Pairs ? 1 : v - PixelCode.Pairs + 1;
-    if (v < PixelCode.Pairs) prev = v;
-    for (let k = 0; k < reps; k++) {
-      out[n++] = prev >> 3;
-      out[n++] = prev & 7;
+/** Packs rows into pages of at most `max` characters (whole rows only). */
+export function pageRows(rows: readonly string[], max: number): string[] {
+  const pages: string[] = [];
+  let page = '';
+  for (const r of rows) {
+    if (page.length > 0 && page.length + r.length > max) {
+      pages.push(page);
+      page = '';
     }
+    page += r;
   }
-  return out.subarray(0, count);
+  if (page.length > 0) pages.push(page);
+  return pages;
+}
+
+/**
+ * Inverse of encodeRows, as the watch draws it (tests): `fill` stands for
+ * pixels outside the circle, which the encoding does not carry.
+ */
+export function decodeRows(text: string, size: number, fill: number): Uint8Array {
+  const out = new Uint8Array(size * size);
+  let i = 0;
+  const next = () => value(text.charCodeAt(i++));
+  for (let y = 0; y < size; y++) {
+    const row = out.subarray(y * size, (y + 1) * size);
+    row.fill(next());
+    const k = next();
+    for (let r = 0; r < k; r++) {
+      const c = next();
+      const col0 = next();
+      const n = next();
+      for (let g = 0; g < n; g++) {
+        const mask = next();
+        for (let b = 0; b < G; b++) {
+          const x = (col0 + g) * G + b;
+          if (mask & (1 << (G - 1 - b)) && x < size) row[x] = c;
+        }
+      }
+    }
+    const [left, right] = circleSpan(y, size);
+    row.fill(fill, 0, left);
+    row.fill(fill, right);
+  }
+  return out;
 }

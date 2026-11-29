@@ -27,6 +27,7 @@ pnpm proxy:cli qr|phone|resume     # drive the proxy like the watch does
 pnpm watch:build                   # gen + properties from .env + strict build → apps/watch/bin/telegarm.prg
 pnpm watch:sim                     # build + run in the simulator
 pnpm emoji                         # regenerate emoji fonts + map (downloads inputs once)
+pnpm pixel-font                    # regenerate the image preview glyph font
 ```
 
 Emoji lab (real chat view with canned data, no proxy needed):
@@ -73,6 +74,13 @@ replaces whatever was running there.
   for private content. Images travel as pixel text over JSON instead.
 - An 8-colour `BufferedBitmap` of 208 × 208 costs ~30 KB of heap
   (`new Graphics.BufferedBitmap`; `createBufferedBitmap` is API 4.x).
+- Custom bitmap fonts: the resource compiler crops each glyph to its visible
+  pixels and rejects empty glyphs; `drawText` placed the top of a 1–2 px
+  high glyph 1 px below `y` (see `ImageView.GLYPH_DY`).
+- Interpreted code on the FR55 is ~100× slower than in the simulator (~1 ms
+  per loop step with a draw call): replace per-pixel loops with native calls
+  (fonts, fills) and measure on the device (`System.println` goes to
+  `GARMIN/APPS/LOGS/<APP>.TXT` if that file exists).
 - System fonts and `Menu2` cannot draw Private Use Area glyphs or colours:
   anything shown in a menu must be plain text from the proxy.
 - A `Menu2` with a String title uses a huge font; use `MenuTitle`.

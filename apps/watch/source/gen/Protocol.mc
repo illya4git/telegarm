@@ -2,7 +2,7 @@
 import Toybox.Lang;
 
 module Proto {
-    const VERSION = 3;
+    const VERSION = 4;
 
     const HDR_CLIENT_KEY = "X-TG-Client";
     const HDR_SESSION = "X-TG-Session";
@@ -59,10 +59,10 @@ module Proto {
     const MARK_TAG_OPEN = 63728;
     const MARK_TAG_CLOSE = 63729;
 
-    const PIX_FIRST = 35;
-    const PIX_SKIP = 92;
-    const PIX_PAIRS = 64;
-    const PIX_MAX_RUN = 27;
+    const IMG_FIRST = 35;
+    const IMG_SKIP = 92;
+    const IMG_GLYPH_WIDTH = 6;
+    const IMG_GLYPHS = 64;
 
     const PREVIEW_PALETTE = [0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0x00FFFF, 0xFF00FF, 0xFFFF00] as Array<Number>;
 }

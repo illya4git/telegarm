@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PixelCode, PREVIEW_PALETTE } from '@telegarm/protocol';
+import { ImageCode, PREVIEW_PALETTE } from '@telegarm/protocol';
 import jpeg from 'jpeg-js';
-import { decodePixels, dither, encodePixels, pickThumbnail, renderPreview } from './preview.ts';
+import { circleSpan, decodeRows, dither, encodeRows, pageRows, pickThumbnail, renderPreview } from './preview.ts';
 
 /** A w × h JPEG filled by `px(x, y)` → [r, g, b]. */
 function makeJpeg(w: number, h: number, px: (x: number, y: number) => [number, number, number]): Uint8Array {
@@ -44,16 +44,31 @@ test('flat palette colours come out unchanged; a mid grey dithers to black and w
   assert.ok(Math.abs(black - white) < 32 * 32 * 0.1); // about half each
 });
 
-test('pixel text: round trip, run-length coded repeats, JSON-safe characters only', () => {
-  const idx = new Uint8Array(1001); // odd: the last pair is padded
-  for (let i = 0; i < idx.length; i++) idx[i] = i < 600 ? BLACK : (i * 7) % 8;
-  const text = encodePixels(idx);
-  assert.deepEqual(decodePixels(text, idx.length), idx);
-  assert.ok(text.length < 300 + 200 + 20); // 300 black pairs collapse to a few run codes
+test('image rows: round trip inside the circle, JSON-safe characters only', () => {
+  const size = 50;
+  const idx = new Uint8Array(size * size);
+  for (let i = 0; i < idx.length; i++) idx[i] = (i * 7 + Math.floor(i / 13)) % 8; // every colour, mixed
+  const rows = encodeRows(idx, size);
+  assert.equal(rows.length, size);
+  const text = rows.join('');
+  const back = decodeRows(text, size, BLACK);
+  for (let y = 0; y < size; y++) {
+    const [left, right] = circleSpan(y, size);
+    for (let x = left; x < right; x++) assert.equal(back[y * size + x], idx[y * size + x], `pixel ${x},${y}`);
+  }
   for (const ch of text) {
     const c = ch.charCodeAt(0);
-    assert.ok(c >= PixelCode.First && c <= 0x7e && c !== PixelCode.Skip && ch !== '"');
+    assert.ok(c >= ImageCode.First && c <= 0x7e && c !== ImageCode.Skip && ch !== '"');
   }
+});
+
+test('image rows: a flat row is just its background; pages hold whole rows', () => {
+  const size = 48;
+  const flat = new Uint8Array(size * size).fill(RED);
+  const rows = encodeRows(flat, size);
+  assert.ok(rows.every((r) => r.length === 2)); // background + "no runs"
+  assert.deepEqual(pageRows(['aaaa', 'bbb', 'cc', 'dddddd'], 7), ['aaaabbb', 'cc', 'dddddd']);
+  assert.deepEqual(pageRows(['aaaa', 'bbb', 'cc', 'ddddd'], 7), ['aaaabbb', 'ccddddd']); // exactly full
 });
 
 test('thumbnail choice: smallest covering the size, else the largest; strips and video sizes skipped', () => {

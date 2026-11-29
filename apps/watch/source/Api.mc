@@ -86,10 +86,14 @@ class Api {
         }
         var cb = _cb;
         _cb = null;
-        // Debug trace (simulator console / device log). Never prints t or sid.
+        // Debug trace (simulator console / device log file): path, status and
+        // protocol error only. Never content: `m` is the error text in error
+        // responses but the message list in history responses, and t/sid are
+        // secrets.
         var d = data instanceof Dictionary ? data : {};
-        System.println("[api] " + _path + " -> " + code + " st=" + d.get("st") + " e=" + d.get("e") + " m=" + d.get("m")
-            + (cb == null ? " (dropped)" : ""));
+        var e = d.get("e");
+        System.println("[api] " + _path + " -> " + code + " st=" + d.get("st") + " e=" + e
+            + (e != null ? " m=" + d.get("m") : "") + (cb == null ? " (dropped)" : ""));
         if (cb == null) {
             return;
         }
