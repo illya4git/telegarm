@@ -15,6 +15,8 @@ module Ui {
     const ERROR = Graphics.COLOR_RED;
     // Proxy notes in message bodies ("[photo]", "[fwd]").
     const TAG = Graphics.COLOR_YELLOW;
+    // Background of the focused list row (pure blue: white text stays readable).
+    const SELECT = Graphics.COLOR_DK_BLUE;
     // The user's own things (own message headers, own reactions).
     const MINE = Graphics.COLOR_GREEN;
 
@@ -111,6 +113,40 @@ module Ui {
             return hm;
         }
         return t.day + "." + (t.month as Number).format("%02d") + " " + hm;
+    }
+
+    // Scroll position as an arc along the right edge of the bezel: `pos` of
+    // `range` (0 = top), thumb sized by `visible` relative to range + visible.
+    // Angles are degrees counter-clockwise from 3 o'clock; the track spans
+    // ±TRACK/2 around it, the top of the content at the upper end.
+    function drawScrollArc(dc as Graphics.Dc, pos as Number, range as Number, visible as Number) as Void {
+        if (range <= 0) {
+            return;
+        }
+        var track = 60;
+        var thumb = track * visible / (range + visible);
+        if (thumb < 8) {
+            thumb = 8;
+        }
+        var upper = track / 2 - (track - thumb) * pos / range;
+        var w = dc.getWidth();
+        var radius = w / 2 - 4;
+        dc.setPenWidth(1);
+        dc.setColor(DIM, Graphics.COLOR_TRANSPARENT);
+        dc.drawArc(w / 2, dc.getHeight() / 2, radius, Graphics.ARC_COUNTER_CLOCKWISE, -track / 2, track / 2);
+        dc.setPenWidth(4);
+        dc.setColor(FG, Graphics.COLOR_TRANSPARENT);
+        dc.drawArc(w / 2, dc.getHeight() / 2, radius, Graphics.ARC_COUNTER_CLOCKWISE, upper - thumb, upper);
+        dc.setPenWidth(1);
+    }
+
+    // Draws rich text (emoji, tags) centred on `cx`, its line vertically
+    // centred on `cy`, cut to `maxW`.
+    function drawRichCentered(dc as Graphics.Dc, cx as Number, cy as Number, text as String, font as Graphics.FontType,
+            maxW as Number, color as Graphics.ColorType) as Void {
+        var s = Rich.fit(dc, text, font, maxW);
+        var tw = Rich.width(dc, s, font);
+        Rich.draw(dc, cx - tw / 2, cy - dc.getFontHeight(font) / 2, s, font, color, color);
     }
 
     // Draws wrapped text centered around `cy`.

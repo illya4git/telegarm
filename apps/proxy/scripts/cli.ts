@@ -20,6 +20,7 @@ import {
   type AuthRes,
   type ChatRow,
   type ChatsRes,
+  type FoldersRes,
   type HistoryRes,
 } from '@telegarm/protocol';
 import { decodeRows } from '../src/qr.ts';
@@ -79,23 +80,29 @@ async function finish(res: AuthRes): Promise<void> {
 }
 
 /** Chat list + history through the same calls (and page sizes) as the watch. */
+/** Rich text for the terminal: emoji codes as "*", tag markers dropped. */
+const readable = (s: string) => s.replace(/[\uF8F0\uF8F1]/g, '').replace(/[\uE000-\uF8FF]/g, '*');
+
 async function browse(): Promise<void> {
+  const folders = (await post<FoldersRes>(Route.Folders, {})).f;
+  folders.forEach(([, title], i) => console.log(`${String(i).padStart(2)}  ${readable(title)}`));
+  const f = folders[Number((await rl.question('folder # (empty = All chats): ')).trim() || 'x')]?.[0] ?? 0;
   const chats: ChatRow[] = [];
   let next: number | undefined = 0;
   for (;;) {
     if (next !== undefined && chats.length === 0) {
-      const page: ChatsRes = await post<ChatsRes>(Route.Chats, { o: next, n: 10 });
+      const page: ChatsRes = await post<ChatsRes>(Route.Chats, { f, o: next, n: 10 });
       chats.push(...page.c);
       next = page.nx;
-      console.log(`(${JSON.stringify(page).length} bytes)`);
+      console.log(`--- ${readable(page.t ?? '?')} (${JSON.stringify(page).length} bytes)`);
     }
     chats.forEach(([, title, unread, preview], i) =>
-      console.log(`${String(i).padStart(2)}  ${title}${unread ? ` (${unread})` : ''}  — ${preview}`),
+      console.log(`${String(i).padStart(2)}  ${readable(title)}${unread ? ` (${unread})` : ''}  — ${readable(preview)}`),
     );
     const pick = (await rl.question(`\nchat # to open${next !== undefined ? ', m = more' : ''}, empty = quit: `)).trim();
     if (!pick) return;
     if (pick === 'm' && next !== undefined) {
-      const page: ChatsRes = await post<ChatsRes>(Route.Chats, { o: next, n: 10 });
+      const page: ChatsRes = await post<ChatsRes>(Route.Chats, { f, o: next, n: 10 });
       chats.push(...page.c);
       next = page.nx;
       continue;
@@ -108,9 +115,9 @@ async function browse(): Promise<void> {
       console.log(`\n--- ${chat[1]} (${page.m.length} msgs, ${JSON.stringify(page).length} bytes)`);
       for (const [, from, text, date, flags, reactions, reply] of page.m) {
         const who = flags & Flag.Out ? 'You' : from;
-        if (reply) console.log(`    | ${reply[2] & Flag.Out ? 'You' : reply[0]}: ${reply[1]}`);
-        console.log(`[${new Date(date * 1000).toLocaleString()}] ${who}: ${text}`);
-        if (reactions) console.log(`    ${reactions}`);
+        if (reply) console.log(`    | ${reply[2] & Flag.Out ? 'You' : reply[0]}: ${readable(reply[1])}`);
+        console.log(`[${new Date(date * 1000).toLocaleString()}] ${who}: ${readable(text)}`);
+        if (reactions) console.log(`    ${readable(reactions)}`);
       }
       older = page.nx;
     } while (older !== undefined && (await rl.question('older? [y/N] ')).toLowerCase() === 'y');

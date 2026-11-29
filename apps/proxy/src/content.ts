@@ -1,10 +1,13 @@
-import type { Dialog, Message, Peer, TelegramClient } from '@mtcute/node';
+import type { Dialog, Message, Peer, TelegramClient, tl } from '@mtcute/node';
 import {
   Err,
   Flag,
+  Folder,
   PAGE_BYTES,
   type ChatRow,
   type ChatsRes,
+  type FolderRow,
+  type FoldersRes,
   type HistoryRes,
   type MsgRow,
   type ReplyRef,
@@ -12,6 +15,7 @@ import {
 import { ApiError } from './errors.ts';
 import {
   clean,
+  joinLines,
   markTag,
   mediaTag,
   messageText,
@@ -20,6 +24,7 @@ import {
   replyExcerpt,
   takeWithinBudget,
   truncate,
+  truncateRich,
   type MediaLike,
 } from './text.ts';
 
@@ -31,10 +36,15 @@ const REPLY_NAME_MAX = 20;
 const BODY_MAX = 500;
 /** Room for the envelope (`{"c":…,"nx":123}`). */
 const BUDGET = PAGE_BYTES - 32;
+const ALL_TITLE = 'All chats';
+const ARCHIVE_TITLE = 'Archive';
+
+/** A Telegram folder as returned by getFolders (excluding the "All" placeholder). */
+type FolderFilter = tl.RawDialogFilter | tl.RawDialogFilterChatlist;
 
 const isGroup = (p: Peer) => p.type === 'chat' && p.chatType !== 'channel';
 
-/** `rich`: emoji as font code points (history); plain: placeholders (menu previews). */
+/** `rich`: emoji as font code points; plain: placeholders. */
 function bodyOf(m: Message, rich: boolean): string {
   return messageText(
     {
@@ -47,18 +57,19 @@ function bodyOf(m: Message, rich: boolean): string {
   );
 }
 
+/** One chat list row; title and preview are rich, one line each. */
 export function chatRow(d: Dialog): ChatRow {
   const peer = d.peer;
-  const title = peer.type === 'user' && peer.isSelf ? 'Saved Messages' : oneLine(peer.displayName);
+  const title = peer.type === 'user' && peer.isSelf ? 'Saved Messages' : oneLine(peer.displayName, true);
   const last = d.lastMessage;
   let preview = '';
   if (last) {
     const who = last.isOutgoing
       ? 'You: '
       : isGroup(peer) && last.sender.type === 'user'
-        ? `${oneLine(last.sender.firstName)}: `
+        ? `${oneLine(last.sender.firstName, true)}: `
         : '';
-    preview = truncate(oneLine(who + bodyOf(last, false)), PREVIEW_MAX);
+    preview = truncateRich(joinLines(who + bodyOf(last, true)), PREVIEW_MAX);
   }
   const flags = (d.isPinned ? Flag.Pinned : 0) | (d.isMuted ? Flag.Muted : 0);
   return [String(peer.id), truncate(title, TITLE_MAX), d.unreadCount, preview, flags];
@@ -127,13 +138,19 @@ export function msgRow(m: Message, reply?: ReplyRef): MsgRow {
   return row;
 }
 
+const folderTitle = (f: FolderFilter) => truncate(oneLine(f.title.text, true), TITLE_MAX);
+
 /**
- * Read-only view of the account: chat list and history, paged and squeezed
- * into watch-sized JSON. Dialogs are cached per proxy session so paging is
- * cheap and history can reuse the peers (with access hashes) seen in the list.
+ * Read-only view of the account: folders, chat lists and history, paged and
+ * squeezed into watch-sized JSON. The chat list of one folder at a time is
+ * cached per proxy session so paging is cheap, and history reuses the peers
+ * (with access hashes) seen in any list.
  */
 export class ChatBrowser {
   readonly #client: TelegramClient;
+  /** Telegram folders by id, from the last getFolders. */
+  #filters: Map<number, FolderFilter> | undefined;
+  #folder: number = Folder.All;
   #dialogs: Dialog[] = [];
   #iter: AsyncIterator<Dialog> | undefined;
   #done = false;
@@ -143,14 +160,42 @@ export class ChatBrowser {
     this.#client = client;
   }
 
-  /** `o` = 0 reloads the list from the top (fresh unread counts). */
-  async chats(o: number, n: number): Promise<ChatsRes> {
-    if (o === 0) this.#reset();
+  /** "All chats", the user's folders in their order, then the Archive. */
+  async folders(): Promise<FoldersRes> {
+    const res = await this.#client.getFolders();
+    const filters = new Map<number, FolderFilter>();
+    const rows: FolderRow[] = [];
+    for (const f of res.filters) {
+      if (f._ === 'dialogFilterDefault') {
+        rows.push([Folder.All, ALL_TITLE]);
+      } else if (f._ === 'dialogFilter' || f._ === 'dialogFilterChatlist') {
+        filters.set(f.id, f);
+        rows.push([f.id, folderTitle(f)]);
+      }
+    }
+    if (!rows.some((r) => r[0] === Folder.All)) rows.unshift([Folder.All, ALL_TITLE]);
+    rows.push([Folder.Archive, ARCHIVE_TITLE]);
+    this.#filters = filters;
+    return { f: takeWithinBudget(rows, BUDGET) };
+  }
+
+  /**
+   * One page of folder `f`'s chats. `o` = 0 (or another folder) reloads the
+   * list from the top (fresh unread counts); the first page also names the
+   * folder, falling back to All when `f` no longer exists.
+   */
+  async chats(f: number, o: number, n: number): Promise<ChatsRes> {
+    let title: string | undefined;
+    if (o === 0 || f !== this.#folder || !this.#iter) title = await this.#select(f);
     await this.#fill(o + n);
     const page = takeWithinBudget(this.#dialogs.slice(o, o + n).map(chatRow), BUDGET);
     const next = o + page.length;
     const more = next < this.#dialogs.length || (!this.#done && this.#dialogs.length < MAX_CACHED_DIALOGS);
-    return more ? { c: page, nx: next } : { c: page };
+    return {
+      c: page,
+      ...(more ? { nx: next } : {}),
+      ...(o === 0 && title !== undefined ? { fi: this.#folder, t: title } : {}),
+    };
   }
 
   /** Newest page first; `older` = only messages with a smaller id. */
@@ -187,10 +232,27 @@ export class ChatBrowser {
     return found;
   }
 
-  #reset(): void {
+  /** Switches the cached list to folder `f` (from the top); returns its title. */
+  async #select(f: number): Promise<string> {
+    let filter: FolderFilter | undefined;
+    if (f !== Folder.All && f !== Folder.Archive) {
+      if (!this.#filters?.has(f)) await this.folders();
+      filter = this.#filters?.get(f);
+      if (!filter) f = Folder.All; // deleted meanwhile
+    }
+    this.#folder = f;
     this.#dialogs = [];
-    this.#iter = undefined;
     this.#done = false;
+    // A folder is filtered from the whole chat list on our side: big chunks
+    // keep a small folder down to a few requests.
+    this.#iter = this.#client
+      .iterDialogs(
+        filter
+          ? { folder: filter as tl.RawDialogFilter, chunkSize: 100 }
+          : { archived: f === Folder.Archive ? 'only' : 'exclude', chunkSize: 20 },
+      )
+      [Symbol.asyncIterator]();
+    return filter ? folderTitle(filter) : f === Folder.Archive ? ARCHIVE_TITLE : ALL_TITLE;
   }
 
   async #fill(count: number): Promise<void> {
@@ -207,7 +269,7 @@ export class ChatBrowser {
     }
   }
 
-  /** Peers come from the chat list; after a proxy restart, page through it to find one. */
+  /** Peers come from the chat lists; after a proxy restart, page through the current one to find it. */
   async #peer(chatId: string): Promise<Peer> {
     let peer = this.#peers.get(chatId);
     while (!peer && !this.#done && this.#dialogs.length < MAX_CACHED_DIALOGS) {

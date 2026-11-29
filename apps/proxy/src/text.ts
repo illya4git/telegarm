@@ -4,9 +4,9 @@
  * change this module.
  *
  * Two flavours:
- *  - rich  (message bodies, drawn by the app): emoji become one Private Use
- *          Area character each, drawn from the watch's emoji font pages;
- *  - plain (menu labels, drawn by the system): emoji become EMOJI_PLACEHOLDER.
+ *  - rich  (message bodies, chat list): emoji become one Private Use Area
+ *          character each, drawn from the watch's emoji font pages;
+ *  - plain (names drawn with the system font): emoji become EMOJI_PLACEHOLDER.
  */
 import { Markup } from '@telegarm/protocol';
 import { EMOJI_FIRST, emojiKey } from '@telegarm/protocol/emoji';
@@ -49,8 +49,11 @@ export function clean(text: string, rich = false): string {
     .trim();
 }
 
-/** Single line, plain (menu titles and previews). */
-export const oneLine = (text: string) => clean(text).replace(/\s*\n\s*/g, ' / ');
+/** Single line (titles, names); plain unless `rich`. Only for raw Telegram text. */
+export const oneLine = (text: string, rich = false) => clean(text, rich).replace(/\s*\n\s*/g, ' / ');
+
+/** Joins the lines of already-cleaned text (never re-clean rich text: that strips its codes). */
+export const joinLines = (text: string, sep = ' / ') => text.replace(/\s*\n\s*/g, sep);
 
 /** Cuts to `max` characters (by grapheme, never inside a surrogate pair). */
 export function truncate(text: string, max: number): string {
@@ -139,11 +142,14 @@ export function messageText(
 /** Quoted text of a reply: one line, short (the watch shows a single line). */
 export const REPLY_MAX = 48;
 
-/** One-line excerpt of a (rich) message body for a reply quote; a note cut short is closed. */
-export function replyExcerpt(body: string): string {
-  const s = truncate(body.replace(/\s*\n\s*/g, ' '), REPLY_MAX);
+/** `truncate` for rich text: a note the cut leaves open is closed. */
+export function truncateRich(text: string, max: number): string {
+  const s = truncate(text, max);
   return s.lastIndexOf(TAG_OPEN) > s.lastIndexOf(TAG_CLOSE) ? `${s.slice(0, -3)}${TAG_CLOSE}...` : s;
 }
+
+/** One-line excerpt of a (rich) message body for a reply quote. */
+export const replyExcerpt = (body: string) => truncateRich(joinLines(body, ' '), REPLY_MAX);
 
 /** Minimal structural view of one mtcute ReactionCount. */
 export interface ReactionLike {

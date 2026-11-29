@@ -2,8 +2,8 @@ import Toybox.Communications;
 import Toybox.Lang;
 import Toybox.System;
 
-// Thin JSON-over-HTTPS client for the proxy. One request in flight at a time:
-// the Flow is strictly sequential, and serializing keeps the heap flat.
+// Thin JSON-over-HTTPS client for the proxy. One callback at a time: a new
+// post() supersedes a pending one, whose response is then dropped.
 class Api {
     // Result codes for `check()`: 0 = ok, > 0 = Proto.ERR_*, NET = transport failure.
     static const OK = 0;
@@ -25,6 +25,8 @@ class Api {
     private var _origCb as Method? = null;
     private var _origPath as String = "";
     private var _origBody as Dictionary = {};
+    // Requests sent and not answered yet (> 1 only when a screen moved on).
+    private var _inFlight as Number = 0;
 
     function initialize() {}
 
@@ -50,6 +52,7 @@ class Api {
         _cb = cb;
         _path = path;
         _body = body;
+        _inFlight++;
         var headers = {
             "Content-Type" => Communications.REQUEST_CONTENT_TYPE_JSON,
             Proto.HDR_CLIENT_KEY => Prefs.clientKey(),
@@ -73,6 +76,14 @@ class Api {
     }
 
     function onResponse(code as Number, data as Dictionary or String or Null) as Void {
+        // A newer request was sent while this one was running: this response
+        // answers the superseded one (responses arrive in order), so it must
+        // not reach the newer request's callback.
+        _inFlight--;
+        if (_inFlight > 0) {
+            System.println("[api] response of a superseded request dropped");
+            return;
+        }
         var cb = _cb;
         _cb = null;
         // Debug trace (simulator console / device log). Never prints t or sid.

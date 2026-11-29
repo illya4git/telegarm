@@ -156,10 +156,15 @@ export function createApp(deps: AppDeps): Hono {
 
   // ------------------------------------------------------------- content
 
+  app.post(Route.Folders, async (c) => {
+    const tg = session(c);
+    return c.json(await tg.folders());
+  });
+
   app.post(Route.Chats, async (c) => {
     const tg = session(c);
-    const { o, n } = await body(c, ChatsReq);
-    return c.json(await tg.chats(o, n));
+    const { f, o, n } = await body(c, ChatsReq);
+    return c.json(await tg.chats(f, o, n));
   });
 
   app.post(Route.History, async (c) => {

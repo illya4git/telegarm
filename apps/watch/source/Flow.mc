@@ -1,4 +1,5 @@
 import Toybox.Lang;
+import Toybox.System;
 import Toybox.Timer;
 import Toybox.WatchUi;
 
@@ -14,6 +15,7 @@ class Flow {
         STEP_QR,
         STEP_ENTRY,
         STEP_READY,
+        STEP_FOLDERS,
         STEP_CHATS,
         STEP_CHAT
     }
@@ -94,8 +96,11 @@ class Flow {
         _show(loginMenu(), new PickDelegate(method(:onLoginPick), false));
     }
 
-    // Signed in (after login or resume): straight to the chat list.
+    // Signed in (after login or resume): straight to the last folder's chats.
     function showReady() as Void {
+        _folder = Prefs.folder();
+        _chatList = null;
+        showChats();
         loadChats();
     }
 
@@ -109,28 +114,8 @@ class Flow {
         if (id == :logout) {
             logout();
         } else {
-            showChats();
+            showFolders();
         }
-    }
-
-    // Error screen for signed-in screens: START retries, BACK runs `back` (or exits).
-    private function _failContent(retry as Method, back as Method?) as Void {
-        _step = STEP_BUSY;
-        _show(new StatusView("Error " + _api.lastCode, _api.lastMessage, "START: retry", true), new StatusDelegate(retry, back));
-    }
-
-    // True if the response is usable; otherwise handles it (sign-out or error screen).
-    private function _contentOk(code as Number, data as Dictionary, retry as Method, back as Method?) as Boolean {
-        var e = _api.check(code, data);
-        if (e == Api.OK) {
-            return true;
-        }
-        if (e == Proto.ERR_TOKEN) {
-            _signedOut();
-        } else {
-            _failContent(retry, back);
-        }
-        return false;
     }
 
     // The stored token was revoked (e.g. session terminated from another device).
@@ -141,92 +126,193 @@ class Flow {
         showLogin();
     }
 
-    // --------------------------------------------------------------- chats
+    // ------------------------------------------------------ folders + chats
+    //
+    // Chat list of one folder (two-line ListView, more rows load on scroll);
+    // BACK shows the folder list (All chats, the user's folders, Archive,
+    // Account), BACK there exits. The chosen folder is remembered.
 
     const CHATS_PAGE = 10;
-    const MAX_CHATS = 40;
+    // Chat rows kept at most, and free heap needed to load more (bytes).
+    const MAX_CHATS = 80;
+    const MIN_FREE_HEAP = 30000;
     const HISTORY_PAGE = 15;
 
-    private var _chats as Array<Array> = [] as Array<Array>;
+    private var _folder as Number = Proto.FOLDER_ALL;
+    private var _folders as Array<Array> = [] as Array<Array>; // Proto FolderRow
+    private var _foldersView as ListView? = null;
+    // Kept while a chat is open, so BACK returns to the same rows and focus.
+    private var _chatList as ListView? = null;
     private var _chatsNext as Number? = null;
-    private var _chatFocus as Number = 0;
     private var _chatId as String = "";
     private var _chatView as ChatView? = null;
     private var _olderPending as Boolean = false;
 
-    // Reloads the first page (fresh unread counts), keeping the focused row.
+    function showChats() as Void {
+        _step = STEP_CHATS;
+        var view = _chatList;
+        if (view == null) {
+            view = new ListView("Telegarm", true);
+            _chatList = view;
+        }
+        _show(view, new ListDelegate(view, method(:onChatPick), method(:showFolders), method(:moreChats)));
+    }
+
+    // (Re)loads the first page in place (fresh unread counts), with enough
+    // rows to keep the focused one.
     function loadChats() as Void {
-        _step = STEP_BUSY;
-        _show(new StatusView("Telegarm", "Loading chats...", null, false), new StatusDelegate(null, null));
-        _api.post(Proto.R_CHATS, { "o" => 0, "n" => CHATS_PAGE }, method(:onChats));
+        var view = _chatList;
+        if (view == null) {
+            return;
+        }
+        var n = view.focus() + 4;
+        n = n < CHATS_PAGE ? CHATS_PAGE : (n > 20 ? 20 : n);
+        view.setLoading();
+        _api.post(Proto.R_CHATS, { "f" => _folder, "o" => 0, "n" => n }, method(:onChats));
     }
 
     function onChats(code as Number, data as Dictionary) as Void {
-        if (!_contentOk(code, data, method(:loadChats), null)) {
+        var view = _chatList;
+        if (view == null || !_listOk(STEP_CHATS, view, code, data, "c")) {
             return;
         }
-        _chats = data["c"] as Array<Array>;
+        // The proxy names the folder it listed (All if ours was deleted).
+        var fi = data.get("fi");
+        if (fi instanceof Number) {
+            _folder = fi;
+            Prefs.setFolder(fi);
+        }
+        var t = data.get("t");
+        if (t instanceof String) {
+            view.setTitle(t);
+        }
+        var rows = data["c"] as Array<Array>;
         _chatsNext = data.get("nx") as Number?;
-        showChats();
+        view.setRows(rows, _canMore(rows.size()));
+        if (view.wantsMore()) {
+            moreChats();
+        }
     }
 
     function moreChats() as Void {
+        var view = _chatList;
         var next = _chatsNext;
-        if (next == null) {
+        if (_step != STEP_CHATS || view == null || next == null) {
             return;
         }
-        _step = STEP_BUSY;
-        _show(new StatusView("Telegarm", "Loading chats...", null, false), new StatusDelegate(null, method(:showChats)));
-        _api.post(Proto.R_CHATS, { "o" => next, "n" => CHATS_PAGE }, method(:onMoreChats));
+        view.setLoading();
+        _api.post(Proto.R_CHATS, { "f" => _folder, "o" => next, "n" => CHATS_PAGE }, method(:onMoreChats));
     }
 
     function onMoreChats(code as Number, data as Dictionary) as Void {
-        if (!_contentOk(code, data, method(:moreChats), method(:showChats))) {
+        var view = _chatList;
+        if (view == null || !_listOk(STEP_CHATS, view, code, data, "c")) {
             return;
         }
-        _chatFocus = _chats.size();
-        _chats.addAll(data["c"] as Array<Array>);
+        var rows = data["c"] as Array<Array>;
         _chatsNext = data.get("nx") as Number?;
-        showChats();
-    }
-
-    function showChats() as Void {
-        _step = STEP_CHATS;
-        var menu = new WatchUi.Menu2({ :title => new MenuTitle("Chats") });
-        for (var i = 0; i < _chats.size(); i++) {
-            var row = _chats[i];
-            var unread = row[2] as Number;
-            var sub = row[3] as String;
-            if (unread > 0) {
-                sub = "(" + unread + ") " + sub;
-            }
-            menu.addItem(new WatchUi.MenuItem(row[1] as String, sub.length() > 0 ? sub : null, i, null));
-        }
-        if (_chatsNext != null && _chats.size() < MAX_CHATS) {
-            menu.addItem(new WatchUi.MenuItem("More chats", null, :more, null));
-        }
-        menu.addItem(new WatchUi.MenuItem("Account", _me.length() > 0 ? _me : null, :account, null));
-        if (_chatFocus < _chats.size()) {
-            menu.setFocus(_chatFocus);
-        }
-        _show(menu, new PickDelegate(method(:onChatPick), false));
-    }
-
-    function onChatPick(id as Object) as Void {
-        if (id == :more) {
+        view.appendRows(rows, _canMore(view.count() + rows.size()));
+        if (view.wantsMore()) {
             moreChats();
-        } else if (id == :account) {
-            readyMenu();
-        } else if (id instanceof Number) {
-            openChat(id);
         }
+    }
+
+    // More chats are offered while the proxy has them, under MAX_CHATS and
+    // with heap to spare (rows stay in memory while a chat is open).
+    private function _canMore(count as Number) as Boolean {
+        return _chatsNext != null && count < MAX_CHATS && System.getSystemStats().freeMemory > MIN_FREE_HEAP;
+    }
+
+    function onChatPick(i as Number) as Void {
+        if (i < 0) {
+            loadChats(); // empty list after an error: retry
+        } else {
+            openChat(i);
+        }
+    }
+
+    function showFolders() as Void {
+        _step = STEP_FOLDERS;
+        _chatList = null; // frees the rows; picking a folder starts fresh
+        var view = new ListView("Folders", false);
+        _foldersView = view;
+        if (_folders.size() > 0) {
+            view.setRows(_folderRows(), false);
+            view.setFocus(_folderIndex());
+            view.setLoading();
+        }
+        _show(view, new ListDelegate(view, method(:onFolderPick), null, null));
+        _api.post(Proto.R_FOLDERS, {}, method(:onFolders));
+    }
+
+    function onFolders(code as Number, data as Dictionary) as Void {
+        var view = _foldersView;
+        if (view == null || !_listOk(STEP_FOLDERS, view, code, data, "f")) {
+            return;
+        }
+        _folders = data["f"] as Array<Array>;
+        view.setRows(_folderRows(), false);
+        view.setFocus(_folderIndex());
+    }
+
+    // Folders as one-line rows (ChatRow shape), plus the Account entry.
+    private function _folderRows() as Array<Array> {
+        var rows = [] as Array<Array>;
+        for (var i = 0; i < _folders.size(); i++) {
+            rows.add([_folders[i][0], _folders[i][1], 0, "", 0]);
+        }
+        rows.add([-1, _me.length() > 0 ? "Account: " + _me : "Account", 0, "", 0]);
+        return rows;
+    }
+
+    private function _folderIndex() as Number {
+        for (var i = 0; i < _folders.size(); i++) {
+            if (_folders[i][0] == _folder) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    function onFolderPick(i as Number) as Void {
+        if (i < 0) {
+            showFolders(); // empty list after an error: retry
+            return;
+        }
+        _foldersView = null;
+        if (i >= _folders.size()) {
+            readyMenu();
+            return;
+        }
+        _folder = _folders[i][0] as Number;
+        Prefs.setFolder(_folder);
+        showChats();
+        loadChats();
+    }
+
+    // True if a list response is for the screen still shown and usable;
+    // otherwise shows the error in the list (or signs out). `key` = the
+    // expected array field, which also rejects a stray response.
+    private function _listOk(step as Step, view as ListView, code as Number, data as Dictionary, key as String) as Boolean {
+        if (_step != step) {
+            return false;
+        }
+        var e = _api.check(code, data);
+        if (e == Proto.ERR_TOKEN) {
+            _signedOut();
+            return false;
+        }
+        if (e != Api.OK) {
+            view.setError(_api.lastMessage);
+            return false;
+        }
+        return data.get(key) instanceof Array;
     }
 
     // ---------------------------------------------------------------- chat
 
     function openChat(i as Number) as Void {
-        _chatFocus = i;
-        var row = _chats[i];
+        var row = (_chatList as ListView).row(i);
         _chatId = row[0] as String;
         var view = new ChatView(row[1] as String);
         _chatView = view;
@@ -284,8 +370,9 @@ class Flow {
 
     function closeChat() as Void {
         _chatView = null;
-        Rich.reset(); // free emoji font pages for the menus
+        Rich.reset(); // free the chat's emoji font pages
         _api.cancel();
+        showChats();
         loadChats();
     }
 
@@ -555,7 +642,7 @@ class Flow {
         } else {
             _step = STEP_BUSY;
             _show(new StatusView("Error " + _api.lastCode, _api.lastMessage, "START: retry", true),
-                new StatusDelegate(method(:logout), method(:showChats)));
+                new StatusDelegate(method(:logout), method(:showFolders)));
         }
     }
 

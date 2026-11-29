@@ -243,13 +243,7 @@ class ChatView extends WatchUi.View {
             name = Ui.fit(dc, name, font, avail / 2);
             avail -= dc.getTextWidthInPixels(name + " ", font);
         }
-        var text = ref[1] as String;
-        if (Rich.width(dc, text, font) > avail) {
-            var lines = Ui.wrapText(dc, text, font, avail - dc.getTextWidthInPixels("...", font), true);
-            Rich.balanceTags(lines);
-            text = lines.size() > 0 ? lines[0] + "..." : "";
-        }
-        return [name, text, own ? Ui.MINE : Ui.ACCENT];
+        return [name, Rich.fit(dc, ref[1] as String, font, avail), own ? Ui.MINE : Ui.ACCENT];
     }
 
     // Height of the reply line above the body (0 for no reply).
@@ -521,29 +515,10 @@ class ChatView extends WatchUi.View {
         } else if (_scroll <= minScroll()) {
             topText = hasOlder() ? "UP: older" : _next != null ? "(limit)" : "Start of chat";
         }
-        dc.setColor(color, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, _top / 2 + 2, Graphics.FONT_XTINY, Ui.fit(dc, topText, Graphics.FONT_XTINY, w * 45 / 100), Ui.CENTER);
+        // The chat title is rich text (emoji).
+        Ui.drawRichCentered(dc, w / 2, _top / 2 + 2, topText, Graphics.FONT_XTINY, w * 45 / 100, color);
 
-        // Scroll position: an arc along the right edge of the bezel.
-        // Angles are degrees counter-clockwise from 3 o'clock; the track spans
-        // ±TRACK/2 around it, top of the content at the upper end.
-        var range = maxScroll() - minScroll();
-        if (range > 0) {
-            var track = 60;
-            var thumb = track * _height / (range + _height);
-            if (thumb < 8) {
-                thumb = 8;
-            }
-            var upper = track / 2 - (track - thumb) * (_scroll - minScroll()) / range;
-            var radius = w / 2 - 4;
-            dc.setPenWidth(1);
-            dc.setColor(Ui.DIM, Graphics.COLOR_TRANSPARENT);
-            dc.drawArc(w / 2, h / 2, radius, Graphics.ARC_COUNTER_CLOCKWISE, -track / 2, track / 2);
-            dc.setPenWidth(4);
-            dc.setColor(Ui.FG, Graphics.COLOR_TRANSPARENT);
-            dc.drawArc(w / 2, h / 2, radius, Graphics.ARC_COUNTER_CLOCKWISE, upper - thumb, upper);
-            dc.setPenWidth(1);
-        }
+        Ui.drawScrollArc(dc, _scroll - minScroll(), maxScroll() - minScroll(), _height);
     }
 }
 

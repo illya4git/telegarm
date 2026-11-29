@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** HTTP headers sent by the watch. */
 export const Header = {
@@ -66,8 +66,18 @@ export const Route = {
   AuthCode: '/a/code',
   AuthPassword: '/a/pwd',
   AuthLogout: '/a/logout',
+  Folders: '/f',
   Chats: '/c',
   History: '/m',
+} as const;
+
+/**
+ * Folder ids (FolderRow[0], ChatsReq.f). Telegram's own folders ("dialog
+ * filters") have ids >= 2, so these never collide.
+ */
+export const Folder = {
+  All: 0,
+  Archive: 1,
 } as const;
 
 /** Bit flags in ChatRow[4] / MsgRow[4]. */
@@ -99,8 +109,9 @@ export const PhoneReq = z.object({ p: z.string().regex(/^\+?[0-9]{6,15}$/) });
 export const CodeReq = z.object({ c: z.string().regex(/^[0-9]{3,8}$/) });
 export const PasswordReq = z.object({ pw: z.string().min(1).max(256) });
 
-/** Chat list page: `o` = index of the first chat (0 reloads from the top). */
+/** Chat list page of folder `f`: `o` = index of the first chat (0 reloads from the top). */
 export const ChatsReq = z.object({
+  f: z.number().int().nonnegative().default(Folder.All),
   o: z.number().int().nonnegative().default(0),
   n: z.number().int().min(1).max(20).default(10),
 });
@@ -147,13 +158,32 @@ export interface SessionRes {
   me?: string;
 }
 
-/** [id (marked, as string), title, unread count, last message preview, Flag bits] */
+/**
+ * [id (marked, as string), title, unread count, last message preview, Flag bits]
+ *
+ * Title and preview are rich text (emoji as font code points, notes like
+ * "[photo]" in tag markers), one line each.
+ */
 export type ChatRow = [id: string, title: string, unread: number, preview: string, flags: number];
 
 export interface ChatsRes {
   c: ChatRow[];
   /** Offset of the next page; absent when the list is complete. */
   nx?: number;
+  /**
+   * First page only: the folder actually listed (All when the requested one
+   * no longer exists) and its title (rich text).
+   */
+  fi?: number;
+  t?: string;
+}
+
+/** [id, title (rich text)]: a Telegram folder, "All chats" or the Archive. */
+export type FolderRow = [id: number, title: string];
+
+export interface FoldersRes {
+  /** In the user's order, Archive last. */
+  f: FolderRow[];
 }
 
 /**

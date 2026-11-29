@@ -2,7 +2,7 @@
 import Toybox.Lang;
 
 module Proto {
-    const VERSION = 1;
+    const VERSION = 2;
 
     const HDR_CLIENT_KEY = "X-TG-Client";
     const HDR_SESSION = "X-TG-Session";
@@ -42,12 +42,16 @@ module Proto {
     const R_AUTH_CODE = "/a/code";
     const R_AUTH_PASSWORD = "/a/pwd";
     const R_AUTH_LOGOUT = "/a/logout";
+    const R_FOLDERS = "/f";
     const R_CHATS = "/c";
     const R_HISTORY = "/m";
 
     const FLAG_PINNED = 1;
     const FLAG_MUTED = 2;
     const FLAG_OUT = 1;
+
+    const FOLDER_ALL = 0;
+    const FOLDER_ARCHIVE = 1;
 
     const MARK_TAG_OPEN = 63728;
     const MARK_TAG_CLOSE = 63729;

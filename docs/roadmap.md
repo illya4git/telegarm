@@ -19,7 +19,10 @@ watch app is sideloaded on a Forerunner 55.
   transparent re-login when the proxy session expired; logout.
 
 **Reading**
-- Chat list with unread counts and previews, paged (10 per page, max 40).
+- Folders: folder list (All chats, Telegram folders, Archive) behind BACK;
+  the last folder opens on start.
+- Own chat list view: emoji and notes in titles and previews, unread badges
+  (muted outlined), focused row centred, more rows load while scrolling.
 - Chat history: newest first, older on scroll-up, wide text column for the
   round screen, curved scrollbar, newest message stops fully visible.
 - Media and service messages as tags (`[photo]`, `[voice 0:12]`, `[fwd]`, …)
@@ -39,20 +42,16 @@ Planned, roughly in order:
    protocol routes and a picker UI.
 2. **Explicit "mark as read"** action in a chat. Reading deliberately does
    not send read receipts today.
-3. **Emoji in the chat list.** Titles and previews go through the system
-   `Menu2`, which cannot draw custom fonts, so they show `*`. Needs an own
-   list view (which could also show unread badges and fit the round screen
-   better).
-4. **Media preview on demand:** a single dithered frame of a photo, video or
+3. **Media preview on demand:** a single dithered frame of a photo, video or
    GIF, rendered by the proxy for the 8-colour screen.
-5. **Voice message transcription** on the proxy, as an action on `[voice]`
+4. **Voice message transcription** on the proxy, as an action on `[voice]`
    messages.
-6. **More users:** 2–3 people sharing the proxy. Works in principle (one shared
+5. **More users:** 2–3 people sharing the proxy. Works in principle (one shared
    client key, sessions per Telegram account); review `MAX_SESSIONS`, rate
    limits and memory per mtcute client.
-7. **Other devices:** backend and tooling are device-agnostic; the UI is
+6. **Other devices:** backend and tooling are device-agnostic; the UI is
    tuned for the FR55 (208 px round, 5 buttons) and needs per-device layouts.
-8. **Connect IQ Store:** sideload only for now, but keep within the store
+7. **Connect IQ Store:** sideload only for now, but keep within the store
    rules (`package` already builds an `.iq` without baked secrets).
 
 Explicitly **not** wanted: a background service or polling for notifications.
@@ -69,8 +68,12 @@ should only use resources while on screen.
   measure peak usage on the FR55 (long chats, many emoji pages).
 - **Debug output:** `Api.mc` prints one `[api]` line per response (no
   secrets). Fine for sideloading; consider gating it for release builds.
-- **Chat list limits:** 40 chats, first page reloaded on every return from
-  a chat (fresh unread counts, but one request each time).
+- **Chat list limits:** 80 chats per folder (heap), first page reloaded on
+  every return from a chat (fresh unread counts, one request each time). A
+  small folder in a big account costs several requests on first open (the
+  proxy filters the whole chat list).
+- **Sender names are plain:** names in chat headers and replies show emoji
+  as `*` (drawn with the system font); could use `Rich` like titles.
 - **No live updates:** the chat view refreshes only on START.
 - **No automated watch tests;** the `emoji-lab` app is built by hand (see
   `CLAUDE.md`).

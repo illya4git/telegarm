@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { after, test } from 'node:test';
-import { Err, Header, Route, State, type AuthRes, type ChatsRes, type HistoryRes } from '@telegarm/protocol';
+import { Err, Header, Route, State, type AuthRes, type ChatsRes, type FoldersRes, type HistoryRes } from '@telegarm/protocol';
 import { ClientKey, TokenSealer } from './crypto.ts';
 import { ApiError } from './errors.ts';
 import { createApp } from './http.ts';
@@ -46,9 +46,13 @@ class FakeSession implements AuthSession {
       ? { st: this.state, t: this.sealer.seal('good-session'), me: this.me }
       : { st: this.state };
   }
-  async chats(o: number, n: number): Promise<ChatsRes> {
+  async folders(): Promise<FoldersRes> {
     if (this.state !== State.Ready) throw new ApiError(Err.WrongState, 'Wrong step');
-    return { c: [[String(o), `chat ${o}`, 0, '', 0]], ...(n > 1 ? { nx: o + 1 } : {}) };
+    return { f: [[0, 'All chats'], [7, 'Work'], [1, 'Archive']] };
+  }
+  async chats(f: number, o: number, n: number): Promise<ChatsRes> {
+    if (this.state !== State.Ready) throw new ApiError(Err.WrongState, 'Wrong step');
+    return { c: [[String(o), `chat ${f}/${o}`, 0, '', 0]], ...(n > 1 ? { nx: o + 1 } : {}) };
   }
   async history(chatId: string, older: number | undefined): Promise<HistoryRes> {
     return { m: [[older ? older - 1 : 100, '', `in ${chatId}`, 0, 1]] };
@@ -151,7 +155,10 @@ test('content routes need a signed-in session and validate input', async () => {
 
   const t = (await call(Route.SessionResume, { t: sealer.seal('good-session') })).json;
   const ready = t.sid as string;
-  assert.deepEqual((await call(Route.Chats, { o: 2, n: 5 }, ready)).json, { c: [['2', 'chat 2', 0, '', 0]], nx: 3 });
+  assert.deepEqual((await call(Route.Chats, { o: 2, n: 5 }, ready)).json, { c: [['2', 'chat 0/2', 0, '', 0]], nx: 3 });
+  assert.deepEqual((await call(Route.Chats, { f: 7, n: 1 }, ready)).json, { c: [['0', 'chat 7/0', 0, '', 0]] });
+  assert.equal((await call(Route.Chats, { f: -1 }, ready)).json.e, Err.BadRequest);
+  assert.equal(((await call(Route.Folders, {}, ready)).json.f as unknown[]).length, 3);
   assert.deepEqual((await call(Route.History, { c: '-1001234', o: 50 }, ready)).json, { m: [[49, '', 'in -1001234', 0, 1]] });
   assert.equal((await call(Route.History, { c: 'abc' }, ready)).json.e, Err.BadRequest);
   assert.equal((await call(Route.Chats, { n: 999 }, ready)).json.e, Err.BadRequest);

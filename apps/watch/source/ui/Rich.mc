@@ -127,6 +127,42 @@ module Rich {
         return w;
     }
 
+    // Keeps the head of `text` that fits `maxW` on one line, "..." if cut
+    // (tags closed). "" if nothing fits. Rich text is wrapped at words, then
+    // the gap is filled with the next word's first characters.
+    function fit(dc as Graphics.Dc, text as String, font as Graphics.FontType, maxW as Number) as String {
+        if (maxW <= 0) {
+            return "";
+        }
+        if (!hasSpecial(text)) {
+            return Ui.fit(dc, text, font, maxW);
+        }
+        if (width(dc, text, font) <= maxW) {
+            return text;
+        }
+        var avail = maxW - dc.getTextWidthInPixels("...", font);
+        var lines = Ui.wrapText(dc, text, font, avail, true);
+        if (lines.size() == 0) {
+            return "";
+        }
+        var line = lines[0];
+        if (lines.size() > 1) {
+            // Short strings only (one line): a per-character fill is cheap.
+            var base = line + " ";
+            var rest = lines[1];
+            var k = 0;
+            while (k < rest.length() && width(dc, base + rest.substring(0, k + 1), font) <= avail) {
+                k++;
+            }
+            if (k > 0) {
+                line = base + rest.substring(0, k);
+            }
+        }
+        var one = [line] as Array<String>;
+        balanceTags(one);
+        return one[0] + "...";
+    }
+
     // Draws a line with special chars (callers draw plain lines with
     // dc.drawText directly), left-aligned with its top at (x, y): text in
     // `color`, tagged notes in `tagColor`, emoji centred vertically on the line

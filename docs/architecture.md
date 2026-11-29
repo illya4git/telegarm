@@ -67,7 +67,8 @@ Conventions:
 | `/a/code` | `{c}` | `{st}` Ready or PasswordWait (`h` = hint) |
 | `/a/pwd` | `{pw}` | `{st: Ready, t, me}` |
 | `/a/logout` | – | `{}` (ends the Telegram session) |
-| `/c` | `{o, n}` offset, count | `{c: ChatRow[], nx?}` |
+| `/f` | – | `{f: FolderRow[]}` All chats, the user's folders, Archive |
+| `/c` | `{f, o, n}` folder, offset, count | `{c: ChatRow[], nx?, fi?, t?}` (first page: folder id + title) |
 | `/m` | `{c, o?, n}` chat id, older-than id | `{m: MsgRow[] oldest→newest, nx?}` |
 
 Breaking changes: bump `PROTOCOL_VERSION`.
@@ -111,7 +112,7 @@ CodeWait → [PasswordWait] → Ready`):
 | `http.ts` | Hono routes, middleware (rate limits, version, client key), error mapping, one log line per request. |
 | `sessions.ts` | In-memory session map, idle sweep, LRU eviction. |
 | `telegram.ts` | `TgSession`: one mtcute client + the auth state machine; delegates content calls. `AuthSession` interface lets tests use a fake. |
-| `content.ts` | `ChatBrowser`: chat list (cached dialog iterator per session) and history, rows squeezed into the byte budget. |
+| `content.ts` | `ChatBrowser`: folders, the chat list of one folder at a time (cached dialog iterator per session) and history, rows squeezed into the byte budget. |
 | `text.ts` | Everything about turning Telegram content into watch text: emoji codes, tag markers, media tags (`[photo]`, `[voice 0:12]`…), truncation, invisible-char cleanup. |
 | `crypto.ts` | Token sealing, constant-time client-key check, session ids. |
 | `errors.ts` | `ApiError` and Telegram RPC error mapping (`RpcError` is matched structurally; mtcute does not export it from the package root). |
@@ -136,8 +137,15 @@ Text flavours (`text.ts`):
   drops the reply. Forum topic posts are not treated as replies. The watch
   cuts it to one small line above the body, after a bar in the name's
   colour.
-- **Plain** (chat titles and previews, drawn by the system `Menu2`): emoji
-  become `*`, no markers. System fonts cannot draw custom glyphs or colours.
+- **Chat list** (`ChatRow` title and preview, `FolderRow` title): rich, one
+  line each; previews keep their tag-marked notes (`Mom: [voice 0:12]`).
+- **Plain** (sender names in history and replies, file names inside notes):
+  emoji become `*`, no markers.
+
+Folders: Telegram folders ("dialog filters", ids ≥ 2) plus `Folder.All` (0)
+and `Folder.Archive` (1). A folder is filtered from the whole chat list on
+the proxy (mtcute `iterDialogs({ folder })`, chunks of 100); a folder deleted
+meanwhile falls back to All, and the first page tells the watch (`fi`).
 
 ## Watch (`apps/watch/source`)
 
@@ -151,14 +159,31 @@ Text flavours (`text.ts`):
 | `ui/Menus.mc` | `Menu2` helpers; `MenuTitle` draws small titles that fit or wrap to the round screen. |
 | `ui/QrView.mc` | QR rendering. |
 | `ui/EntryView.mc` | Old-phone style text entry (UP/DOWN cycle a slot that starts empty, START keeps it / submits on empty, hold UP switches abc/ABC/123/#+=/абв/АБВ). |
+| `ui/ListView.mc` | Chat and folder lists (see below). |
 | `ui/ChatView.mc` | Scrollable chat history (see below). |
 | `ui/Rich.mc` | Measuring and drawing rich text: text runs, emoji from font pages, tag colour. |
 | `ui/Ui.mc` | Colours, word wrapping, fitting, time formatting. |
 | `gen/Protocol.mc`, `gen/EmojiFonts.mc` | Generated; do not edit. |
 
-Screen flow: stored token → `/s/resume` → chat list; otherwise login menu → QR
-or phone → (code) → (password) → chat list. Chat list (`Menu2`, 10 per page,
-max 40, "More chats", "Account" → Log out) → chat view → BACK reloads the list.
+Screen flow: stored token → `/s/resume` → chat list of the last folder
+(`Prefs.folder`); otherwise login menu → QR or phone → (code) → (password) →
+chat list. Chat list → chat view → BACK returns to the same list and focus
+and refreshes it in place. BACK on the chat list → folder list (All chats,
+folders, Archive, "Account" → Log out); BACK there exits.
+
+### Lists
+
+- **`ListView`** draws rows itself (system `Menu2` cannot draw emoji): the
+  focused row stays in the middle on a blue band; each line is fitted to the
+  circle's width at its height (`Rich.fit`, cached for the rows on screen);
+  unread counts are cyan pills, outlined for muted chats.
+- **Paging:** chats load 10 at a time when the focus is 3 rows from the end,
+  up to `MAX_CHATS` (80) or while more than 30 KB heap is free. The view
+  holds no callbacks into `Flow` (reference cycles); `ListDelegate` asks
+  `wantsMore()` after each move.
+- **Stale responses:** `Api` drops the response of a request superseded by
+  a newer `post()`, and list handlers also check the step and the expected
+  array field.
 
 ### Chat view
 
@@ -194,6 +219,8 @@ emoji would cost 56 KB; all including skin tones 115 KB).
 |---|---|
 | Total for a watch app | 126.9 KB usable |
 | Chat view, 6 short messages, emoji from 7 pages | ~47 KB used |
+| Emoji lab: chat view (14 messages) over a 7-row chat list | ~71 KB used |
+| Chat list rows | ~150 B each (80 rows ≈ 12 KB) |
 | Chat view, 45 messages × 480 chars (stress) | ~118 KB used → reason for `MIN_FREE_HEAP` |
 
 ## Deployment

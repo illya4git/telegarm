@@ -3,19 +3,95 @@ import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.System;
 import Toybox.Time;
-import Toybox.Timer;
 import Toybox.WatchUi;
 
-// Shows the real ChatView with canned messages (emoji from many font pages)
-// and logs heap use, so emoji rendering can be checked without a proxy.
+// Shows the real ListView / ChatView with canned data (emoji from many font
+// pages, tags, reactions, replies) and logs heap use, so rendering can be
+// checked without a proxy.
+//
+//   chat list ─START─▶ chat (START: log heap) ─BACK─▶ chat list
+//   chat list ─BACK──▶ folder list ─START─▶ chat list, BACK exits
+//   scrolling to the end of the chat list appends canned rows (paging).
 class LabApp extends Application.AppBase {
-    private var _timer as Timer.Timer? = null;
+    private var _list as ListView? = null;
+    private var _pages as Number = 0;
 
     function initialize() {
         AppBase.initialize();
     }
 
     function getInitialView() as [WatchUi.Views] or [WatchUi.Views, WatchUi.InputDelegates] {
+        var view = listView();
+        return [view, new ListDelegate(view, method(:openChat), method(:showFolders), method(:more))];
+    }
+
+    // ---------------------------------------------------------- chat list
+
+    private function listView() as ListView {
+        var view = new ListView("Emoji lab " + e(1089), true);
+        _list = view;
+        _pages = 0;
+        view.setRows(chatRows(), true);
+        return view;
+    }
+
+    function showList() as Void {
+        var view = _list;
+        if (view == null) {
+            view = listView();
+        }
+        WatchUi.switchToView(view, new ListDelegate(view, method(:openChat), method(:showFolders), method(:more)), WatchUi.SLIDE_IMMEDIATE);
+    }
+
+    // Paging: appends canned rows (three pages, then the list is complete).
+    function more() as Void {
+        var view = _list as ListView;
+        _pages++;
+        var rows = [] as Array<Array>;
+        for (var i = 0; i < 5; i++) {
+            var k = _pages * 10 + i;
+            rows.add([k.toString(), "Group " + k + " " + e(k * 41 % 1900), i, "Bob: " + t("[photo]") + " page " + _pages, i % 2 == 0 ? 0 : Proto.FLAG_MUTED]);
+        }
+        view.appendRows(rows, _pages < 3);
+        var s = System.getSystemStats();
+        System.println("[lab] page " + _pages + "; rows=" + view.count() + " used=" + s.usedMemory + " free=" + s.freeMemory);
+    }
+
+    private function chatRows() as Array<Array> {
+        return [
+            ["1", "Alice " + e(0), 2, "Great " + e(1089) + " also the rocket launch " + e(999) + " is today", 0],
+            ["2", "Family " + e(1902) + e(143), 128, "Mom: " + t("[voice 0:12]"), 0],
+            ["3", "Telegarm dev chat with a very long title", 5, "You: " + t("[file: quarterly-report-final-v2.pdf]"), Proto.FLAG_MUTED],
+            ["4", "Bob", 0, "Done " + e(1557) + " thinking " + e(35) + " about the cat " + e(580), Proto.FLAG_PINNED],
+            ["5", "Saved Messages", 0, "", 0],
+            ["6", "Слава Україні " + e(1902), 1, "Олена: дякую " + e(212), 0],
+            ["7", "Running club " + e(1557), 0, "Bob: " + t("[sticker " + e(7) + "]"), Proto.FLAG_MUTED]
+        ] as Array<Array>;
+    }
+
+    // ---------------------------------------------------------- folders
+
+    function showFolders() as Void {
+        _list = null;
+        var view = new ListView("Folders", false);
+        view.setRows([
+            [0, "All chats", 0, "", 0],
+            [7, "Work " + e(1557), 0, "", 0],
+            [8, "Family " + e(1902), 0, "", 0],
+            [1, "Archive", 0, "", 0],
+            [-1, "Account: Lab User", 0, "", 0]
+        ] as Array<Array>, false);
+        view.setFocus(1);
+        WatchUi.switchToView(view, new ListDelegate(view, method(:pickFolder), null, null), WatchUi.SLIDE_IMMEDIATE);
+    }
+
+    function pickFolder(i as Number) as Void {
+        showList();
+    }
+
+    // ------------------------------------------------------------- chat
+
+    function openChat(i as Number) as Void {
         var now = Time.now().value();
         var rows = [
             [1, "Alice", "Morning! " + e(0) + " Coffee? " + e(836), now - 3600, 0],
@@ -25,8 +101,7 @@ class LabApp extends Application.AppBase {
             [5, "", "Слава Україні " + e(1902) + " " + e(143) + " дякую " + e(212), now - 120, Proto.FLAG_OUT],
             [6, "Bob", "Done " + e(1557) + " thinking " + e(35) + " about the cat " + e(580) + " and " + e(1079) + " " + e(229) + " " + e(95), now - 60, 0]
         ] as Array<Array>;
-        var view = new ChatView("Emoji lab");
-        _view = view;
+        var view = new ChatView((_list as ListView).row(i)[1] as String);
         // Proxy notes (tag markers), incl. one wrapping over two lines.
         rows.add([7, "Bob", t("[fwd]") + " " + t("[photo]") + " look at this", now - 50, 0]);
         rows.add([8, "Bob", t("[voice 0:12]"), now - 40, 0]);
@@ -43,30 +118,7 @@ class LabApp extends Application.AppBase {
         rows.add([14, "Alice", "Sorry, Saturday works better for me", now - 4, 0, t(e(197)),
             ["", "Great " + e(1089) + " also the rocket launch " + e(999) + " is today and tomorrow", Proto.FLAG_OUT]]);
         view.setRows(rows, null);
-        var delegate = new LabDelegate(view);
-        _timer = new Timer.Timer();
-        return [view, delegate];
-    }
-
-    private var _view as ChatView? = null;
-
-    function prepend() as Void {
-        var view = _view as ChatView;
-        view.prependRows(longRows(15, Time.now().value() - 90000), null);
-        var s = System.getSystemStats();
-        System.println("[lab] prepended; used=" + s.usedMemory + " free=" + s.freeMemory);
-    }
-
-    private function longRows(n as Number, ts as Number) as Array<Array> {
-        var out = [] as Array<Array>;
-        var body = "";
-        for (var k = 0; k < 12; k++) {
-            body += "Lorem ipsum dolor " + e(k * 150) + " sit amet, consectetur " + e(k * 37 + 5) + " ";
-        }
-        for (var i = 0; i < n; i++) {
-            out.add([i, i % 2 == 0 ? "Alice" : "", body, ts + i * 60, i % 2 == 0 ? 0 : Proto.FLAG_OUT]);
-        }
-        return out;
+        WatchUi.switchToView(view, new LabDelegate(view, method(:showList)), WatchUi.SLIDE_IMMEDIATE);
     }
 
     private function t(s as String) as String {
@@ -79,8 +131,8 @@ class LabApp extends Application.AppBase {
 }
 
 class LabDelegate extends ChatDelegate {
-    function initialize(view as ChatView) {
-        ChatDelegate.initialize(view, method(:noop), method(:report), method(:noop));
+    function initialize(view as ChatView, onBack as Method) {
+        ChatDelegate.initialize(view, method(:noop), method(:report), onBack);
     }
 
     function noop() as Void {}
